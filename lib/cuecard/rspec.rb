@@ -1,13 +1,14 @@
 # frozen_string_literal: true
 
-require_relative "guard"
 require_relative "../cuecard"
+require_relative "guard"
 require_relative "harness"
 
 module Cuecard
   module RSpec
     def self.included(base)
       base.before(:each) do
+        @_cuecard_previous_guard = Guard.enabled?
         cuecard.reset!
         cuecard.mount!
         Guard.enable! if Cuecard.config.real_call_guard
@@ -15,6 +16,11 @@ module Cuecard
 
       base.after(:each) do
         cuecard.reset!
+        cuecard.unmount!
+        if defined?(@_cuecard_previous_guard) && !@_cuecard_previous_guard.nil?
+          @_cuecard_previous_guard ? Guard.enable! : Guard.disable!
+          @_cuecard_previous_guard = nil
+        end
       end
     end
 
@@ -154,8 +160,8 @@ module Cuecard
 
       def matches?(actual)
         @actual = actual
-        @matches = actual.where(tool: @tool_name)
-        @expected_count ? @matches.size == @expected_count : @matches.any?
+        @count = actual.tool_call_count(@tool_name)
+        @expected_count ? @count == @expected_count : @count.positive?
       end
 
       def description
@@ -166,7 +172,7 @@ module Cuecard
       def failure_message
         count_label = @expected_count ? " #{@expected_count} time(s)" : " at least once"
         "expected Cuecard to have called LLM tool #{@tool_name.inspect}#{count_label}, " \
-          "but got #{@matches.size}.\n" \
+          "but got #{@count}.\n" \
           "Called tools: #{called_tools_summary}\n" \
           "Recorded requests: #{@actual.format_requests}"
       end
@@ -174,8 +180,9 @@ module Cuecard
       def failure_message_when_negated
         count_label = @expected_count ? " #{@expected_count} time(s)" : ""
         "expected Cuecard not to have called LLM tool #{@tool_name.inspect}#{count_label}, " \
-          "but got #{@matches.size}.\n" \
-          "Recorded requests: #{@actual.format_requests(@matches)}"
+          "but got #{@count}.\n" \
+          "Called tools: #{called_tools_summary}\n" \
+          "Recorded requests: #{@actual.format_requests}"
       end
 
       private

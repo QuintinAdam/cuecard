@@ -1,13 +1,14 @@
 # frozen_string_literal: true
 
-require_relative "guard"
 require_relative "../cuecard"
+require_relative "guard"
 require_relative "harness"
 
 module Cuecard
   module Minitest
     def setup
       super
+      @_cuecard_previous_guard = Guard.enabled?
       cuecard.reset!
       cuecard.mount!
       Guard.enable! if Cuecard.config.real_call_guard
@@ -15,6 +16,9 @@ module Cuecard
 
     def teardown
       cuecard.reset!
+      cuecard.unmount!
+      restore_cuecard_guard!
+    ensure
       super
     end
 
@@ -54,26 +58,33 @@ module Cuecard
     end
 
     def assert_llm_tool_called(tool_name, times: nil)
-      matches = cuecard.where(tool: tool_name)
+      count = cuecard.tool_call_count(tool_name)
       tools_seen = cuecard.called_tools.empty? ? "(none)" : cuecard.called_tools.join(", ")
 
       if times.nil?
         assert(
-          !matches.empty?,
+          count.positive?,
           "Expected LLM tool #{tool_name.inspect} to be called, but it was not.\n" \
           "Called tools: #{tools_seen}\nRecorded requests: #{cuecard.format_requests}"
         )
       else
         assert_equal(
           times,
-          matches.size,
-          "Expected LLM tool #{tool_name.inspect} to be called #{times} time(s), got #{matches.size}.\n" \
+          count,
+          "Expected LLM tool #{tool_name.inspect} to be called #{times} time(s), got #{count}.\n" \
           "Called tools: #{tools_seen}\nRecorded requests: #{cuecard.format_requests}"
         )
       end
     end
 
     private
+
+    def restore_cuecard_guard!
+      return unless defined?(@_cuecard_previous_guard) && !@_cuecard_previous_guard.nil?
+
+      @_cuecard_previous_guard ? Guard.enable! : Guard.disable!
+      @_cuecard_previous_guard = nil
+    end
 
     def describe_llm_filters(filters)
       active = filters.compact

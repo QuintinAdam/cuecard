@@ -11,9 +11,10 @@ require "json"
 require "uri"
 
 ITERATIONS = Integer(ENV.fetch("ITERATIONS", "1000"))
+raise ArgumentError, "ITERATIONS must be at least 1 (got #{ITERATIONS})" unless ITERATIONS >= 1
 
 WebMock.enable!
-app = Cuecard::App.new(delay: 0, seed: 42, log: nil)
+app = Cuecard::App.new(delay: 0, seed: 42, log: nil, max_recorded_requests: 500)
 WebMock.stub_request(:post, %r{\Ahttps://api\.anthropic\.com/v1/messages}).to_rack(app)
 
 uri = URI("https://api.anthropic.com/v1/messages")
@@ -41,7 +42,9 @@ payload = JSON.generate(
 headers = { "content-type" => "application/json", "x-api-key" => "cuecard-bench" }
 
 # Warm up
-Net::HTTP.post(uri, payload, headers)
+warmup = Net::HTTP.post(uri, payload, headers)
+raise "Warm-up failed with status #{warmup.code}" unless warmup.code == "200"
+
 app.recorder.clear!
 
 started = Process.clock_gettime(Process::CLOCK_MONOTONIC)

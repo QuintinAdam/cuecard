@@ -3,51 +3,50 @@
 require "json"
 require "socket"
 require "stringio"
-require "uri"
+require_relative "http_codec"
 
 module Cuecard
   module Server
     class Simple
-      STATUS_TEXT = {
-        100 => "Continue", 200 => "OK", 201 => "Created", 202 => "Accepted",
-        204 => "No Content", 301 => "Moved Permanently", 302 => "Found",
-        304 => "Not Modified", 400 => "Bad Request", 401 => "Unauthorized",
-        403 => "Forbidden", 404 => "Not Found", 405 => "Method Not Allowed",
-        408 => "Request Timeout", 409 => "Conflict", 422 => "Unprocessable Entity",
-        429 => "Too Many Requests", 500 => "Internal Server Error",
-        502 => "Bad Gateway", 503 => "Service Unavailable",
-        504 => "Gateway Timeout", 529 => "Overloaded"
-      }.freeze
-
       NO_BODY_STATUSES = [204, 304].freeze
+      READ_TIMEOUT = 10.0
 
       attr_reader :app, :host, :port
 
-      def initialize(app, host: "127.0.0.1", port: 4700, errors: $stderr)
+      def initialize(app, host: "127.0.0.1", port: 4700, errors: $stderr, read_timeout: READ_TIMEOUT)
         @app = app
         @host = host
         @port = port.to_i
         @errors = errors
+        @read_timeout = read_timeout
         @server = nil
         @running = false
+        @stopped = false
         @mutex = Mutex.new
         @threads = []
+        @clients = []
       end
 
       def bind
         @mutex.synchronize do
-          return @port if @server
+          return @port if @stopped || @server
 
           @server = TCPServer.new(@host, @port)
-          @server.setsockopt(Socket::SOL_SOCKET, Socket::SO_REUSEADDR, true)
           @port = @server.addr[1]
         end
       end
 
       def start
+        return if @mutex.synchronize { @stopped }
+
         bind
-        @mutex.synchronize { @running = true }
-        accept_loop
+        should_run = @mutex.synchronize do
+          next false if @stopped
+
+          @running = true
+          true
+        end
+        accept_loop if should_run
       ensure
         stop
       end
@@ -55,16 +54,18 @@ module Cuecard
       alias run start
 
       def stop
-        server = nil
-        threads = nil
+        server = clients = threads = nil
         @mutex.synchronize do
+          @stopped = true
           @running = false
           server = @server
           @server = nil
+          clients = @clients.dup
           threads = @threads.dup
         end
 
         close_quietly(server)
+        clients.each { |socket| close_quietly(socket) }
         join_threads(threads)
       end
 
@@ -79,159 +80,87 @@ module Cuecard
           server = @mutex.synchronize { @server }
           break unless server && running?
 
-          client = server.accept
-          spawn_connection(client)
+          spawn_connection(server.accept)
         rescue IOError, Errno::EBADF, Errno::EINVAL, Errno::ECONNABORTED
           break unless running?
         end
       end
 
       def spawn_connection(client)
-        thread = Thread.new(client) do |socket|
-          handle_connection(socket)
-        ensure
-          close_quietly(socket)
-          @mutex.synchronize { @threads.delete(Thread.current) }
+        @mutex.synchronize do
+          if @stopped
+            close_quietly(client)
+            return
+          end
+
+          @clients << client
+          thread = Thread.new(client) do |socket|
+            handle_connection(socket)
+          ensure
+            close_quietly(socket)
+            @mutex.synchronize do
+              @clients.delete(socket)
+              @threads.delete(Thread.current)
+            end
+          end
+          @threads << thread
         end
-        @mutex.synchronize { @threads << thread }
       end
 
       def handle_connection(socket)
-        request_line = socket.gets("\r\n")
+        state = { headers_sent: false }
+        request_line = HttpCodec.read_line(socket, @read_timeout)
         return unless request_line
 
-        method, target, protocol = request_line.chomp("\r\n").split(" ", 3)
+        method, target, protocol = request_line.chomp.split(" ", 3)
         return send_simple_error(socket, 400, "Malformed HTTP request line") unless method && target
 
-        headers = read_headers(socket)
-        body = read_body(socket, headers)
+        headers = HttpCodec.read_headers(socket, @read_timeout)
+        send_continue_if_expected(socket, protocol, headers)
+        body = HttpCodec.read_body(socket, headers, @read_timeout)
         env = build_env(method, target, protocol || "HTTP/1.1", headers, body)
 
         status, resp_headers, resp_body = @app.call(env)
-        write_response(socket, status.to_i, resp_headers, resp_body, head_only: method == "HEAD")
+        write_response(socket, status.to_i, resp_headers, resp_body,
+                       head_only: method.upcase == "HEAD", http_version: protocol, state: state)
+      rescue HttpCodec::RequestError => e
+        send_simple_error(socket, e.status, e.message) unless state[:headers_sent]
       rescue IOError, Errno::EPIPE, Errno::ECONNRESET, Errno::ETIMEDOUT
         nil
       rescue StandardError => e
-        send_simple_error(socket, 500, "Internal server error: #{e.message}")
-      end
-
-      def read_headers(socket)
-        headers = {}
-        while (line = socket.gets("\r\n"))
-          stripped = line.chomp("\r\n")
-          break if stripped.empty?
-
-          name, value = stripped.split(":", 2)
-          next unless name && value
-
-          key = name.strip.downcase
-          cleaned = value.strip
-          headers[key] = headers.key?(key) ? "#{headers[key]}, #{cleaned}" : cleaned
+        if state[:headers_sent]
+          @errors&.puts("[cuecard] mid-stream error: #{e.class}: #{e.message}")
+        else
+          send_simple_error(socket, 500, "Internal server error: #{e.message}")
         end
-        headers
       end
 
-      def read_body(socket, headers)
-        transfer_encoding = headers["transfer-encoding"].to_s.downcase
-        return read_chunked_body(socket) if transfer_encoding.include?("chunked")
+      def send_continue_if_expected(socket, protocol, headers)
+        return unless protocol == "HTTP/1.1" && headers["expect"].to_s.downcase == "100-continue"
 
-        content_length = headers["content-length"]
-        return String.new("", encoding: Encoding::BINARY) unless content_length
-
-        length = content_length.to_i
-        return String.new("", encoding: Encoding::BINARY) if length <= 0
-
-        socket.read(length) || String.new("", encoding: Encoding::BINARY)
-      end
-
-      def read_chunked_body(socket)
-        buffer = String.new("", encoding: Encoding::BINARY)
-        loop do
-          size_line = socket.gets("\r\n")
-          break unless size_line
-
-          size_token = size_line.strip.split(";", 2).first
-          chunk_size = size_token.to_i(16)
-          if chunk_size <= 0
-            consume_trailers(socket)
-            break
-          end
-
-          chunk = socket.read(chunk_size)
-          buffer << chunk if chunk
-          socket.read(2)
-        end
-        buffer
-      end
-
-      def consume_trailers(socket)
-        while (line = socket.gets("\r\n"))
-          break if line.chomp("\r\n").empty?
-        end
+        socket.write("HTTP/1.1 100 Continue\r\n\r\n")
+        socket.flush
       end
 
       def build_env(method, target, protocol, headers, body)
-        path, query = split_target(target)
-        server_name, server_port = extract_host_port(headers["host"])
-
+        path, query = HttpCodec.split_target(target)
+        server_name, server_port = HttpCodec.extract_host_port(headers["host"], @host, @port)
         env = {
-          "REQUEST_METHOD" => method.upcase,
-          "SCRIPT_NAME" => "",
-          "PATH_INFO" => path,
-          "QUERY_STRING" => query,
-          "REQUEST_URI" => target,
-          "SERVER_NAME" => server_name,
-          "SERVER_PORT" => server_port,
-          "SERVER_PROTOCOL" => protocol,
-          "rack.version" => [1, 3],
-          "rack.url_scheme" => "http",
-          "rack.input" => StringIO.new(body),
-          "rack.errors" => @errors,
-          "rack.multithread" => true,
-          "rack.multiprocess" => false,
-          "rack.run_once" => false
+          "REQUEST_METHOD" => method.upcase, "SCRIPT_NAME" => "",
+          "PATH_INFO" => path, "QUERY_STRING" => query, "REQUEST_URI" => target,
+          "SERVER_NAME" => server_name, "SERVER_PORT" => server_port, "SERVER_PROTOCOL" => protocol,
+          "rack.version" => [1, 3], "rack.url_scheme" => "http", "rack.input" => StringIO.new(body),
+          "rack.errors" => @errors, "rack.multithread" => true, "rack.multiprocess" => false, "rack.run_once" => false
         }
-
         assign_header_env(env, headers)
         env
       end
 
-      def split_target(target)
-        raw = if target.start_with?("http://", "https://")
-                uri = URI.parse(target)
-                uri.query ? "#{uri.path}?#{uri.query}" : uri.path
-              else
-                target
-              end
-        raw = "/#{raw}" if raw.empty?
-        path, query = raw.split("?", 2)
-        [path, query.to_s.split("#", 2).first.to_s]
-      rescue URI::InvalidURIError
-        raw_path, raw_query = target.split("?", 2)
-        [raw_path.to_s, raw_query.to_s]
-      end
-
-      def extract_host_port(host_header)
-        return [@host, @port.to_s] if host_header.nil? || host_header.empty?
-
-        if host_header.start_with?("[")
-          host, rest = host_header.split("]", 2)
-          port = rest&.start_with?(":") ? rest.delete_prefix(":") : @port.to_s
-          ["#{host}]", port]
-        elsif host_header.include?(":")
-          host, port = host_header.split(":", 2)
-          [host, port]
-        else
-          [host_header, @port.to_s]
-        end
-      end
-
       def assign_header_env(env, headers)
         headers.each do |key, value|
-          case key
-          when "content-type"
+          if key == "content-type"
             env["CONTENT_TYPE"] = value
-          when "content-length"
+          elsif key == "content-length"
             env["CONTENT_LENGTH"] = value
           else
             env["HTTP_#{key.upcase.tr("-", "_")}"] = value
@@ -239,83 +168,65 @@ module Cuecard
         end
       end
 
-      def write_response(socket, status, raw_headers, body, head_only: false)
-        headers = normalize_headers(raw_headers)
+      def write_response(socket, status, raw_headers, body, head_only: false, http_version: "HTTP/1.1", state: nil)
+        headers = (raw_headers || {}).transform_keys { |k| k.to_s.downcase }
         no_body = head_only || status < 200 || NO_BODY_STATUSES.include?(status)
         content_type = headers["content-type"].to_s.downcase
-        stream = !no_body && (content_type.start_with?("text/event-stream") || !body.is_a?(Array))
+        http10 = http_version.to_s.upcase == "HTTP/1.0"
+        stream = !no_body && !http10 && (content_type.start_with?("text/event-stream") || !body.is_a?(Array))
 
         if no_body
-          write_head_only(socket, status, headers)
+          write_head_only(socket, status, headers, state)
         elsif stream
-          write_chunked_response(socket, status, headers, body)
+          write_chunked_response(socket, status, headers, body, state)
         else
-          write_buffered_response(socket, status, headers, body)
+          write_buffered_response(socket, status, headers, body, state)
         end
       ensure
         body.close if body.respond_to?(:close)
       end
 
-      def write_head_only(socket, status, headers)
+      def write_head_only(socket, status, headers, state = nil)
         headers["connection"] = "close"
-        socket.write(format_head(status, headers))
+        state[:headers_sent] = true if state
+        socket.write(HttpCodec.format_head(status, headers))
         socket.flush
       end
 
-      def write_buffered_response(socket, status, headers, body)
+      def write_buffered_response(socket, status, headers, body, state = nil)
         payload = String.new("", encoding: Encoding::BINARY)
         body.each { |chunk| payload << chunk.to_s.b }
         headers.delete("transfer-encoding")
         headers["content-length"] = payload.bytesize.to_s
         headers["connection"] = "close"
-        socket.write(format_head(status, headers))
+        state[:headers_sent] = true if state
+        socket.write(HttpCodec.format_head(status, headers))
         socket.write(payload)
         socket.flush
       end
 
-      def write_chunked_response(socket, status, headers, body)
+      def write_chunked_response(socket, status, headers, body, state = nil)
         headers.delete("content-length")
         headers["transfer-encoding"] = "chunked"
         headers["connection"] = "close"
-        socket.write(format_head(status, headers))
+        state[:headers_sent] = true if state
+        socket.write(HttpCodec.format_head(status, headers))
         socket.flush
 
         body.each do |chunk|
           bytes = chunk.to_s.b
           next if bytes.empty?
 
-          socket.write("#{bytes.bytesize.to_s(16)}\r\n")
-          socket.write(bytes)
-          socket.write("\r\n")
+          socket.write("#{bytes.bytesize.to_s(16)}\r\n#{bytes}\r\n")
           socket.flush
         end
-
         socket.write("0\r\n\r\n")
         socket.flush
       end
 
-      def normalize_headers(raw_headers)
-        normalized = {}
-        (raw_headers || {}).each do |key, value|
-          normalized[key.to_s.downcase] = value
-        end
-        normalized
-      end
-
-      def format_head(status, headers)
-        reason = STATUS_TEXT.fetch(status, "OK")
-        lines = ["HTTP/1.1 #{status} #{reason}"]
-        headers.each do |key, value|
-          values = value.is_a?(Array) ? value : value.to_s.split("\n")
-          values.each { |entry| lines << "#{key}: #{entry}" }
-        end
-        "#{lines.join("\r\n")}\r\n\r\n"
-      end
-
       def send_simple_error(socket, status, message)
         body = JSON.generate({ "error" => { "type" => "server_error", "message" => message } })
-        headers = { "content-type" => "application/json" }
-        write_buffered_response(socket, status, headers, [body])
+        write_buffered_response(socket, status, { "content-type" => "application/json" }, [body])
       rescue IOError, Errno::EPIPE, Errno::ECONNRESET
         nil
       end

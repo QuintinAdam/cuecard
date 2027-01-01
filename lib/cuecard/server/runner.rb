@@ -3,6 +3,8 @@
 require "fileutils"
 require "monitor"
 require "stringio"
+require "timeout"
+require_relative "../../cuecard"
 require_relative "../server/simple"
 
 module Cuecard
@@ -75,6 +77,10 @@ module Cuecard
           reader, writer = IO.pipe
           res.body = reader
           Thread.new { pump_stream(body, writer) }
+        rescue StandardError
+          reader&.close unless reader&.closed?
+          writer&.close unless writer&.closed?
+          raise
         end
 
         def pump_stream(body, writer)
@@ -87,6 +93,8 @@ module Cuecard
           end
         rescue IOError, Errno::EPIPE, Errno::ECONNRESET
           nil
+        rescue StandardError => e
+          warn "[cuecard] stream error: #{e.class}: #{e.message}"
         ensure
           body.close if body.respond_to?(:close)
           writer.close unless writer.closed?
@@ -122,6 +130,7 @@ module Cuecard
     class Runner
       DEFAULT_CONFIG_PATH = "config/cuecard.rb"
       ALLOWED_SERVERS = %w[auto puma webrick simple].freeze
+      LOOPBACK_HOSTS = %w[127.0.0.1 localhost ::1 [::1]].freeze
 
       attr_reader :app, :host, :port, :delay, :state_dir, :config_path,
                   :seed, :chosen_server, :quiet, :log, :auto_call_tools,
@@ -161,23 +170,26 @@ module Cuecard
         @cond = @mutex.new_cond
 
         validate_server_preference!
-        prepare_state_dir!
         @app = build_app
         load_config_file!
       end
 
       def run(trap_signals: true)
+        prepare_state_dir!
+        warn_non_loopback!
         @chosen_server, adapter = resolve_server
-        @mutex.synchronize do
+        already_stopping = @mutex.synchronize do
           @server_instance = adapter
-          @running = true
+          @running = !@stopping
+          @stopping
         end
+        return shutdown_adapter(@chosen_server, adapter) if already_stopping
 
         previous_handlers = trap_signals ? install_signal_handlers : {}
         start_adapter(adapter)
       ensure
         restore_signal_handlers(previous_handlers) if previous_handlers
-        @mutex.synchronize { @running = false }
+        cleanup_after_run(adapter)
       end
 
       alias start run
@@ -226,6 +238,13 @@ module Cuecard
               "Unknown server '#{@server_preference}'. Expected one of: #{ALLOWED_SERVERS.join(", ")}"
       end
 
+      def warn_non_loopback!
+        return if LOOPBACK_HOSTS.include?(@host.downcase)
+
+        warn "[cuecard] WARNING: binding to non-loopback host '#{@host}'; " \
+             "/_cuecard/requests exposes recorded prompts without authentication."
+      end
+
       def prepare_state_dir!
         return if @state_dir.nil? || @state_dir.to_s.empty?
 
@@ -254,21 +273,19 @@ module Cuecard
 
       def resolve_server
         case @server_preference
-        when "auto"
-          try_puma || try_webrick || build_simple
+        when "auto" then try_puma || try_webrick || build_simple
         when "puma"
           try_puma || raise(ConfigurationError, "Puma is not available. Install the 'puma' gem or use --server simple.")
         when "webrick"
           try_webrick || raise(ConfigurationError,
                                "WEBrick is not available. Install the 'webrick' gem or use --server simple.")
-        when "simple"
-          build_simple
+        when "simple" then build_simple
         end
       end
 
       def try_puma
         require "puma"
-        options = { min_threads: 1, max_threads: 4, silent: true }
+        options = { min_threads: 1, max_threads: 16, silent: true }
         options[:log_writer] = Puma::LogWriter.null if defined?(Puma::LogWriter) && Puma::LogWriter.respond_to?(:null)
         events = defined?(Puma::Events) ? Puma::Events.new : nil
         server = Puma::Server.new(@app, events, options)
@@ -319,6 +336,18 @@ module Cuecard
         when "webrick" then adapter.shutdown
         when "simple" then adapter.stop
         end
+      rescue StandardError
+        nil
+      end
+
+      def cleanup_after_run(adapter)
+        chosen = @mutex.synchronize do
+          @running = false
+          @ready = false
+          @chosen_server
+        end
+        shutdown_adapter(chosen, adapter) if adapter
+        stop_signal_watcher
       end
 
       def mark_ready(bound_port)
@@ -342,9 +371,27 @@ module Cuecard
       end
 
       def install_signal_handlers
-        %w[INT TERM].to_h do |sig|
-          [sig, Signal.trap(sig) { Thread.new { stop } }]
+        @sig_read, @sig_write = IO.pipe
+        @sig_thread = Thread.new do
+          stop if @sig_read.read(1)
+        rescue IOError
+          nil
         end
+        writer = @sig_write
+        %w[INT TERM].to_h do |sig|
+          [sig, Signal.trap(sig) { writer.write_nonblock("s", exception: false) }]
+        end
+      end
+
+      def stop_signal_watcher
+        return unless @sig_read
+
+        @sig_write.close unless @sig_write.closed?
+        @sig_read.close unless @sig_read.closed?
+        @sig_thread&.join(1.0)
+        @sig_read = @sig_write = @sig_thread = nil
+      rescue IOError
+        nil
       end
 
       def restore_signal_handlers(previous_handlers)

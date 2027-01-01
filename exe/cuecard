@@ -20,16 +20,43 @@ LIVE_FLAGS_HELP = <<~HELP
 
   Introspection endpoints:
     GET    /health              Server status, version, providers, request count
+    GET    /_cuecard/health     Alias for /health
     GET    /_cuecard/requests   Recorded requests JSON
     DELETE /_cuecard/requests   Clear recorded requests
 HELP
 
+def non_blank_env(*keys)
+  keys.each do |key|
+    value = ENV[key].to_s.strip
+    return [key, value] unless value.empty?
+  end
+  nil
+end
+
+def parse_env_integer(keys, default)
+  pair = non_blank_env(*keys)
+  return default unless pair
+
+  Integer(pair[1])
+rescue ArgumentError
+  raise ArgumentError, "Invalid integer for #{pair[0]}: #{pair[1].inspect}"
+end
+
+def parse_env_float(keys, default)
+  pair = non_blank_env(*keys)
+  return default unless pair
+
+  Float(pair[1])
+rescue ArgumentError
+  raise ArgumentError, "Invalid number for #{pair[0]}: #{pair[1].inspect}"
+end
+
 def default_options
   {
-    port: Integer(ENV["CUECARD_PORT"] || ENV["FAKE_LLM_PORT"] || "4700"),
-    host: ENV["CUECARD_HOST"] || "127.0.0.1",
-    delay: Float(ENV["CUECARD_DELAY"] || ENV["DELAY"] || "0.0"),
-    state_dir: ENV["CUECARD_STATE_DIR"] || "tmp/cuecard",
+    port: 4700,
+    host: non_blank_env("CUECARD_HOST")&.last || "127.0.0.1",
+    delay: 0.0,
+    state_dir: non_blank_env("CUECARD_STATE_DIR")&.last || "tmp/cuecard",
     config_path: nil,
     seed: nil,
     server: "auto",
@@ -39,15 +66,35 @@ def default_options
   }
 end
 
-def add_network_options(opts, options)
-  opts.on("-p", "--port PORT", Integer, "Port to bind (default: #{options[:port]})") do |v|
+def apply_env_defaults!(options, explicit_flags)
+  options[:port] = parse_env_integer(%w[CUECARD_PORT FAKE_LLM_PORT], 4700) unless explicit_flags[:port]
+  options[:delay] = parse_env_float(%w[CUECARD_DELAY], 0.0) unless explicit_flags[:delay]
+end
+
+def validate_options!(options)
+  raise ArgumentError, "Port must be between 0 and 65535 (got #{options[:port]})" unless
+    (0..65_535).cover?(options[:port])
+
+  unless options[:delay].finite? && options[:delay] >= 0
+    raise ArgumentError, "Delay must be a finite non-negative number (got #{options[:delay]})"
+  end
+
+  return if options[:max_recorded_requests] >= 1
+
+  raise ArgumentError, "max-requests must be at least 1 (got #{options[:max_recorded_requests]})"
+end
+
+def add_network_options(opts, options, explicit_flags)
+  opts.on("-p", "--port PORT", Integer, "Port to bind (default: 4700 or CUECARD_PORT)") do |v|
     options[:port] = v
+    explicit_flags[:port] = true
   end
   opts.on("-H", "--host HOST", String, "Host interface to bind (default: #{options[:host]})") do |v|
     options[:host] = v
   end
-  opts.on("-d", "--delay SECONDS", Float, "Default delay in seconds (default: #{options[:delay]})") do |v|
+  opts.on("-d", "--delay SECONDS", Float, "Default delay in seconds (default: 0.0 or CUECARD_DELAY)") do |v|
     options[:delay] = v
+    explicit_flags[:delay] = true
   end
   opts.on("-s", "--state-dir DIR", String, "Fault flag directory (default: #{options[:state_dir]})") do |v|
     options[:state_dir] = v
@@ -73,12 +120,12 @@ def add_runtime_options(opts, options)
   opts.on("-q", "--quiet", "Suppress startup banner and request logs") { options[:quiet] = true }
 end
 
-def build_parser(options)
+def build_parser(options, explicit_flags)
   OptionParser.new do |opts|
     opts.banner = "Usage: cuecard [options]"
     opts.separator ""
     opts.separator "Options:"
-    add_network_options(opts, options)
+    add_network_options(opts, options, explicit_flags)
     add_runtime_options(opts, options)
     opts.on("-v", "--version", "Print Cuecard version and exit") do
       puts "cuecard #{Cuecard::VERSION}"
@@ -94,9 +141,17 @@ end
 
 begin
   options = default_options
-  build_parser(options).parse!(ARGV)
+  explicit_flags = {}
+  build_parser(options, explicit_flags).parse!(ARGV)
+  raise ArgumentError, "Unexpected argument(s): #{ARGV.join(" ")}" unless ARGV.empty?
+
+  apply_env_defaults!(options, explicit_flags)
+  validate_options!(options)
   Cuecard::Server::Runner.new(**options).run
 rescue OptionParser::ParseError, ArgumentError, Cuecard::ConfigurationError => e
   warn "[cuecard] error: #{e.message}"
   exit 2
+rescue Errno::EADDRINUSE, Errno::EACCES, Errno::ENOENT, SocketError => e
+  warn "[cuecard] error: #{e.message}"
+  exit 1
 end

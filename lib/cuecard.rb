@@ -16,10 +16,6 @@ require_relative "cuecard/providers/anthropic"
 require_relative "cuecard/providers/openai"
 require_relative "cuecard/providers/openai_compatible"
 require_relative "cuecard/providers/gemini"
-require_relative "cuecard/guard"
-require_relative "cuecard/harness"
-require_relative "cuecard/integrations/ruby_llm"
-require_relative "cuecard/app"
 
 module Cuecard
   autoload :Minitest, "cuecard/minitest"
@@ -175,4 +171,8 @@ module Cuecard
   end
 end
 
+require_relative "cuecard/guard"
+require_relative "cuecard/harness"
+require_relative "cuecard/integrations/ruby_llm"
+require_relative "cuecard/app"
 require_relative "cuecard/railtie" if defined?(Rails::Railtie)

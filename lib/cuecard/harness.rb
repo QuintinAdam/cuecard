@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "app"
+require_relative "../cuecard" unless defined?(Cuecard) && Cuecard.respond_to?(:config)
 
 module Cuecard
   class Harness
@@ -12,19 +12,26 @@ module Cuecard
 
     attr_reader :app
 
-    def initialize(app: nil, delay: 0, log: nil, seed: 42, **)
+    def initialize(
+      app: nil,
+      delay: Cuecard.config.delay,
+      log: Cuecard.config.log,
+      seed: Cuecard.config.seed,
+      **
+    )
       @app = app || App.new(delay: delay, log: log, seed: seed, **)
       @stubs = []
     end
 
     def mount!
+      require_webmock!
       require "rack"
-      require "webmock"
+      unmount!
       WebMock.enable!
 
       @stubs = stubbed_base_urls.map do |url|
         pattern = %r{\A#{Regexp.escape(url)}(?:/|\z)}
-        stub = WebMock.stub_request(:post, pattern)
+        stub = WebMock.stub_request(:any, pattern)
         stub.to_rack(@app)
         stub
       end
@@ -32,9 +39,10 @@ module Cuecard
     end
 
     def unmount!
-      require "webmock"
+      require_webmock!
 
-      @stubs.each { |stub| WebMock.remove_request_stub(stub) }
+      registry = WebMock::StubRegistry.instance.request_stubs
+      @stubs.each { |stub| WebMock.remove_request_stub(stub) if registry.include?(stub) }
       @stubs.clear
       self
     end
@@ -57,6 +65,10 @@ module Cuecard
 
     def called_tools
       @app.recorder.called_tools
+    end
+
+    def tool_call_count(name)
+      @app.recorder.tool_call_count(name)
     end
 
     def overload_next!(...)
@@ -111,6 +123,12 @@ module Cuecard
     end
 
     private
+
+    def require_webmock!
+      require "webmock"
+    rescue LoadError => e
+      raise LoadError, "Cuecard::Harness requires the 'webmock' gem. Add `gem 'webmock'` to your test group. (#{e})"
+    end
 
     def stubbed_base_urls
       urls = @app.providers.flat_map(&:base_urls)

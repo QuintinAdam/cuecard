@@ -1,9 +1,17 @@
 # frozen_string_literal: true
 
+cuecard_url = ENV["CUECARD_URL"].to_s.strip
+
 if Rails.env.test?
+  require "cuecard"
   require "cuecard/guard"
   Cuecard::Guard.enable! if Cuecard.config.real_call_guard
-elsif Rails.env.development? && ENV["CUECARD_URL"]
-  require "cuecard/integrations/ruby_llm"
-  Cuecard::Integrations::RubyLLM.configure!(url: ENV["CUECARD_URL"])
+elsif Rails.env.development? && !cuecard_url.empty?
+  begin
+    require "cuecard/integrations/ruby_llm"
+    Cuecard::Integrations::RubyLLM.configure!(url: cuecard_url)
+  rescue LoadError => e
+    warn "[cuecard] Skipping RubyLLM auto-configuration (#{e.message}). " \
+         "Install `ruby_llm` or point your provider SDK base URL directly at #{cuecard_url}."
+  end
 end

@@ -1,8 +1,12 @@
 # frozen_string_literal: true
 
-if defined?(Rails::Generators::Base)
+begin
   require "rails/generators"
+rescue LoadError
+  nil
+end
 
+if defined?(Rails::Generators::Base)
   module Cuecard
     module Generators
       class InstallGenerator < ::Rails::Generators::Base
