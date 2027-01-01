@@ -11,12 +11,27 @@ require_relative "cuecard/schema_synthesizer"
 require_relative "cuecard/responder_registry"
 require_relative "cuecard/fault_injector"
 require_relative "cuecard/providers/base"
+require_relative "cuecard/providers/anthropic"
+require_relative "cuecard/providers/openai"
+require_relative "cuecard/providers/openai_compatible"
+require_relative "cuecard/providers/gemini"
+require_relative "cuecard/guard"
+require_relative "cuecard/harness"
+require_relative "cuecard/integrations/ruby_llm"
 require_relative "cuecard/app"
 
 module Cuecard
+  autoload :Minitest, "cuecard/minitest"
+  autoload :RSpec, "cuecard/rspec"
+
+  module Server
+    autoload :Runner, "cuecard/server/runner"
+    autoload :Simple, "cuecard/server/simple"
+  end
+
   class << self
     def config
-      @config ||= Configuration.new
+      @config ||= build_default_configuration
     end
 
     def configure
@@ -25,7 +40,7 @@ module Cuecard
     end
 
     def reset_config!
-      @config = Configuration.new
+      @config = build_default_configuration
     end
 
     def providers
@@ -36,6 +51,23 @@ module Cuecard
       config.providers.reject! { |existing| existing.name == provider.name }
       config.providers << provider
       provider
+    end
+
+    def register_default_providers!(target_config = config)
+      [
+        Providers::Anthropic.new,
+        Providers::OpenAI.new,
+        Providers::Gemini.new
+      ].each do |provider|
+        target_config.providers.reject! { |existing| existing.name == provider.name }
+        target_config.providers << provider
+      end
+      target_config.providers
+    end
+
+    def reset_providers!
+      config.providers.clear
+      register_default_providers!(config)
     end
 
     def load_config(path, app: nil)
@@ -51,6 +83,22 @@ module Cuecard
       @default_app ||= App.new
     end
 
+    def block_real_calls!
+      Guard.enable!
+    end
+
+    def allow_real_calls!
+      Guard.disable!
+    end
+
+    def configure_ruby_llm!(**)
+      Integrations::RubyLLM.configure!(**)
+    end
+
+    def ruby_llm_context(**)
+      Integrations::RubyLLM.context(**)
+    end
+
     def text(content, **)
       Response.text(content, **)
     end
@@ -59,16 +107,24 @@ module Cuecard
       Response.json(data, **)
     end
 
-    def tool_call(name, arguments = {}, id: nil, text: nil, **)
-      Response.tool_call(name, arguments, id: id, text: text, **)
+    def tool_call(name, arguments = nil, id: nil, text: nil, **extra)
+      Response.tool_call(name, arguments, id: id, text: text, **extra)
     end
 
     def tool_calls(calls, text: nil, **)
       Response.tool_calls(calls, text: text, **)
     end
 
-    def error(status, message, type: nil, code: nil, retry_after: nil, headers: {})
-      Response.error(status, message, type: type, code: code, retry_after: retry_after, headers: headers)
+    def error(status, message, **)
+      Response.error(status, message, **)
+    end
+
+    private
+
+    def build_default_configuration
+      configuration = Configuration.new
+      register_default_providers!(configuration)
+      configuration
     end
   end
 
@@ -79,7 +135,7 @@ module Cuecard
 
     def seed(value) = @app.config.seed = value
     def delay(value) = @app.config.delay = value.to_f
-    def auto_call_tools(value) = @app.config.auto_call_tools = !!value
+    def auto_call_tools(value) = @app.config.auto_call_tools = value ? true : false
     def stream_chunks(value) = @app.config.stream_chunks = value.to_i
     def register_provider(provider) = @app.register_provider(provider)
 
@@ -92,3 +148,5 @@ module Cuecard
     def on_request(...) = @app.responders.on_request(...)
   end
 end
+
+require_relative "cuecard/railtie" if defined?(Rails::Railtie)

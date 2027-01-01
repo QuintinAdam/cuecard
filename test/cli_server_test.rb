@@ -10,6 +10,14 @@ require "cuecard/server/runner"
 class CliServerTest < Minitest::Test
   EXE_PATH = File.expand_path("../exe/cuecard", __dir__)
 
+  def setup
+    WebMock.disable_net_connect!(allow_localhost: true) if defined?(WebMock)
+  end
+
+  def teardown
+    WebMock.disable_net_connect! if defined?(WebMock)
+  end
+
   def test_simple_server_endpoints_flags_and_streaming
     verify_server("simple")
   end

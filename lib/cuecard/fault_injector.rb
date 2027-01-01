@@ -139,25 +139,29 @@ module Cuecard
     end
 
     def decrement_with_lock(path)
-      return nil unless File.file?(path)
+      @monitor.synchronize do
+        return nil unless File.file?(path)
 
-      result = nil
-      delete_after = false
-      File.open(path, File::RDWR) do |file|
-        file.flock(File::LOCK_EX)
-        raw = file.read.to_s.strip
-        next_value, result = yield(raw)
-        if next_value == :delete
-          delete_after = true
-        else
-          file.rewind
-          file.write(next_value)
-          file.truncate(next_value.bytesize)
-          file.flush
+        result = nil
+        delete_after = false
+        File.open(path, File::RDWR) do |file|
+          file.flock(File::LOCK_EX)
+          return nil unless File.file?(path) && File.stat(path).ino == file.stat.ino
+
+          raw = file.read.to_s.strip
+          next_value, result = yield(raw)
+          if next_value == :delete
+            delete_after = true
+          else
+            file.rewind
+            file.write(next_value)
+            file.truncate(next_value.bytesize)
+            file.flush
+          end
         end
+        File.delete(path) if delete_after && File.exist?(path)
+        result
       end
-      File.delete(path) if delete_after && File.exist?(path)
-      result
     rescue Errno::ENOENT
       nil
     end

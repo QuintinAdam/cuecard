@@ -23,7 +23,7 @@ delay 0.0
 # end
 
 # Match by JSON Schema name or property:
-# on_schema("TripPlan") do |_req|
+# on_schema(name: "TripPlan") do |_req|
 #   Cuecard.json(
 #     "title" => "Weekend Escape",
 #     "days" => 2,

@@ -74,13 +74,18 @@ module Cuecard
       new(json: data, **)
     end
 
-    def self.tool_call(name, arguments = {}, id: nil, text: nil, **)
+    RESERVED_TOOL_OPTIONS = %i[status usage chunks delay headers].freeze
+
+    def self.tool_call(name, arguments = nil, id: nil, text: nil, **extra)
+      opts = extra.slice(*RESERVED_TOOL_OPTIONS)
+      kw_args = extra.except(*RESERVED_TOOL_OPTIONS)
+      merged_args = (arguments.is_a?(Hash) ? arguments : {}).merge(kw_args)
       call = {
         id: id || "call_cuecard_#{SecureRandom.hex(6)}",
         name: name.to_s,
-        arguments: stringify_keys(arguments)
+        arguments: stringify_keys(merged_args)
       }
-      new(tool_calls: [call], text: text, stop_reason: "tool_use", **)
+      new(tool_calls: [call], text: text, stop_reason: "tool_use", **opts)
     end
 
     def self.tool_calls(calls, text: nil, **)
