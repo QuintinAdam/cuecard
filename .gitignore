@@ -1,0 +1,17 @@
+*.gem
+*.rbc
+/.bundle/
+/.config/
+/coverage/
+/pkg/
+/tmp/
+/vendor/bundle/
+/Gemfile.lock
+.DS_Store
+*.log
+*.pid
+*.swp
+*~
+.env
+.env.*
+!.env.example
