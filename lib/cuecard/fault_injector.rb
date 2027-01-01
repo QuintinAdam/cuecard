@@ -1,0 +1,165 @@
+# frozen_string_literal: true
+
+require "monitor"
+
+module Cuecard
+  class FaultInjector
+    attr_reader :state_dir
+
+    def initialize(state_dir: nil)
+      @monitor = Monitor.new
+      @state_dir = state_dir
+      @queue = []
+    end
+
+    def state_dir=(dir)
+      @monitor.synchronize { @state_dir = dir }
+    end
+
+    def overload_next!(count = 1, retry_after: nil, message: nil)
+      enqueue_count(count) do
+        { kind: :overload, retry_after: retry_after, message: message }
+      end
+    end
+
+    def rate_limit_next!(count = 1, retry_after: 2, message: nil)
+      enqueue_count(count) do
+        { kind: :rate_limit, retry_after: retry_after, message: message }
+      end
+    end
+
+    def fail_next!(status = 400, message = "Cuecard injected failure", type: nil, code: nil, count: 1, retry_after: nil)
+      enqueue_count(count) do
+        {
+          kind: :custom,
+          status: status.to_i,
+          message: message.to_s,
+          type: type,
+          code: code,
+          retry_after: retry_after
+        }
+      end
+    end
+
+    def next_fault
+      queued = @monitor.synchronize { @queue.shift }
+      return queued if queued
+
+      read_flag_fault
+    end
+
+    def current_delay(default_delay)
+      dir = @monitor.synchronize { @state_dir }
+      return default_delay.to_f unless dir
+
+      delay_path = File.join(dir, "delay")
+      return default_delay.to_f unless File.file?(delay_path)
+
+      raw = File.read(delay_path).strip
+      return default_delay.to_f if raw.empty?
+
+      value = Float(raw)
+      value.negative? ? 0.0 : value
+    rescue ArgumentError, Errno::ENOENT
+      default_delay.to_f
+    end
+
+    def clear!
+      @monitor.synchronize { @queue.clear }
+    end
+
+    def pending_count
+      @monitor.synchronize { @queue.size }
+    end
+
+    private
+
+    def enqueue_count(count)
+      n = count.to_i
+      return if n <= 0
+
+      @monitor.synchronize do
+        n.times { @queue << yield }
+      end
+    end
+
+    def read_flag_fault
+      dir = @monitor.synchronize { @state_dir }
+      return nil unless dir && File.directory?(dir)
+
+      fail_fault = read_fail_flag(dir)
+      return fail_fault if fail_fault
+
+      busy_fault = decrement_flag(File.join(dir, "busy"))
+      return { kind: :overload, message: "Cuecard overload flag (busy)" } if busy_fault
+
+      rl = decrement_rate_limit_flag(File.join(dir, "rate_limit"))
+      return { kind: :rate_limit, retry_after: rl[:retry_after], message: "Cuecard rate limit flag" } if rl
+
+      nil
+    end
+
+    def read_fail_flag(dir)
+      path = File.join(dir, "fail")
+      return nil unless File.file?(path)
+
+      content = File.read(path).strip
+      message = content.empty? ? "Cuecard failure flag (fail exists)" : content
+      { kind: :fail, status: 400, message: message }
+    rescue Errno::ENOENT
+      nil
+    end
+
+    def decrement_flag(path)
+      decrement_with_lock(path) do |raw|
+        count = raw.empty? ? 1 : raw.to_i
+        if count <= 0
+          [:delete, nil]
+        elsif count == 1
+          [:delete, true]
+        else
+          ["#{count - 1}\n", true]
+        end
+      end
+    end
+
+    def decrement_rate_limit_flag(path)
+      decrement_with_lock(path) do |raw|
+        count_str, retry_str = raw.split(":", 2)
+        count = count_str.to_s.strip.empty? ? 1 : count_str.to_i
+        retry_after = retry_str.to_s.strip.empty? ? 2 : retry_str.to_i
+        if count <= 0
+          [:delete, nil]
+        elsif count == 1
+          [:delete, { retry_after: retry_after }]
+        else
+          ["#{count - 1}:#{retry_after}\n", { retry_after: retry_after }]
+        end
+      end
+    end
+
+    def decrement_with_lock(path)
+      return nil unless File.file?(path)
+
+      result = nil
+      delete_after = false
+      File.open(path, File::RDWR) do |file|
+        file.flock(File::LOCK_EX)
+        raw = file.read.to_s.strip
+        next_value, result = yield(raw)
+        if next_value == :delete
+          delete_after = true
+        else
+          file.rewind
+          file.write(next_value)
+          file.truncate(next_value.bytesize)
+          file.flush
+        end
+      end
+      File.delete(path) if delete_after && File.exist?(path)
+      result
+    rescue Errno::ENOENT
+      nil
+    end
+  end
+end
