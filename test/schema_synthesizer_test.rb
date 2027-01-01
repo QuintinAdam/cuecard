@@ -246,8 +246,22 @@ class SchemaSynthesizerTest < Minitest::Test
     assert_operator tiny, :>, 0.0
     assert_operator tiny, :<, 0.005
 
+    sub_micro = @synth.synthesize({ "type" => "number", "exclusiveMinimum" => 0.0, "maximum" => 1e-8 })
+    assert_operator sub_micro, :>, 0.0
+    assert_operator sub_micro, :<=, 1e-8
+
     exact = @synth.synthesize({ "type" => "number", "minimum" => 0.125, "maximum" => 0.125, "multipleOf" => 0.125 })
     assert_in_delta 0.125, exact, 0.0001
+
+    frac_uniq = @synth.synthesize({ "type" => "array", "minItems" => 3, "uniqueItems" => true,
+                                    "items" => { "type" => "integer", "minimum" => 0, "maximum" => 9,
+                                                 "multipleOf" => 1.5 } })
+    assert(frac_uniq.all? { |n| (n % 3).zero? })
+
+    enum_nil = @synth.synthesize({ "type" => "array", "minItems" => 2, "uniqueItems" => true,
+                                   "items" => { "enum" => ["a", nil] } })
+    assert_equal 2, enum_nil.uniq.size
+    assert_includes enum_nil, nil
   end
 
   def test_extra_formats_object_hints_hash_order_and_examples

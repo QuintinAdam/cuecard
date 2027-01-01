@@ -114,7 +114,7 @@ module Cuecard
         span = (high - low).abs
         return 0.01 if span.zero? || span >= 1.0
 
-        [span * 0.1, 1e-6].max
+        [span * 0.1, 1e-6].min
       end
 
       def bound_precision(low, high)
@@ -144,16 +144,17 @@ module Cuecard
       def format_rational(value, step)
         return value.to_i if value.denominator == 1
 
-        decimals = [step.to_f.to_s.split(".").last.to_s.length, 2].max
-        value.to_f.round([decimals, 10].min)
+        step_str = format("%.10f", step.to_f).sub(/0+\z/, "")
+        decimals = [step_str.split(".").last.to_s.length, 2].max
+        value.to_f.round(decimals.clamp(2, 10))
       end
 
       def unique_integer_variant(schema, rng, seen, key_fn)
         low, high = integer_bounds(schema)
         step = multiple_of_rational(schema)
-        inc = step || 1
-        candidate = step ? align_up(low, step) : low
-        limit = step ? align_down(high, step) : high
+        inc = step ? step.numerator : 1
+        candidate = align_up(low, inc)
+        limit = align_down(high, inc)
         while candidate <= limit
           int_val = candidate.to_i
           return int_val unless seen.key?(key_fn.call(int_val))

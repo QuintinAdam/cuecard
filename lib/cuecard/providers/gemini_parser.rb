@@ -62,6 +62,7 @@ module Cuecard
           return nil unless blob.is_a?(Hash)
 
           mime = (blob["mimeType"] || blob["mime_type"]).to_s.downcase
+          return :image if mime.start_with?("image/")
           return :document if mime.start_with?("application/pdf", "text/") || part.key?("fileData") ||
                               part.key?("file_data")
 

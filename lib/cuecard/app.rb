@@ -107,9 +107,10 @@ module Cuecard
       log_request(request, result[0], started)
       result
     rescue JSON::ParserError, InvalidRequestBodyError => e
+      status = e.is_a?(InvalidRequestBodyError) ? e.status : 400
       result = provider.format_error(
-        status: e.is_a?(InvalidRequestBodyError) ? e.status : 400,
-        type: "invalid_request_error",
+        status: status,
+        type: status == 400 ? "invalid_request_error" : nil,
         message: "Invalid JSON request body: #{e.message}",
         request_id: "req_cuecard_#{SecureRandom.hex(6)}"
       )
@@ -150,13 +151,13 @@ module Cuecard
       Cuecard::Response.text("Cuecard sample reply for #{request.model.empty? ? request.provider : request.model}.")
     end
 
-    def should_auto_call_tool?(request)
-      return false if request.tools.empty?
-      return false if request.tool_choice[:mode] == :none
-      return false if request.has_tool_results?
+    def callable_tools(request)
+      request.tools.reject { |t| t[:input_schema].nil? && t[:server_tool] }
+    end
 
-      callable = request.tools.reject { |t| t[:input_schema].nil? && t[:server_tool] }
-      return false if callable.empty?
+    def should_auto_call_tool?(request)
+      return false if request.tools.empty? || request.tool_choice[:mode] == :none ||
+                      request.has_tool_results? || callable_tools(request).empty?
 
       request.forced_tool? || @config.auto_call_tools
     end
@@ -165,7 +166,7 @@ module Cuecard
       target_name = request.tool_choice[:name]
       return request.tools.find { |t| t[:name].to_s == target_name.to_s } if target_name
 
-      request.tools.first
+      callable_tools(request).first
     end
 
     def render_fault(provider, fault)

@@ -17,8 +17,8 @@ module Cuecard
     def teardown
       cuecard.reset!
       cuecard.unmount!
-      restore_cuecard_guard!
     ensure
+      restore_cuecard_guard!
       super
     end
 

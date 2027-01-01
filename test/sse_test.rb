@@ -10,6 +10,8 @@ class SSETest < Minitest::Test
     meta = Cuecard::SSE.frame({ ok: true }, event: "ping", id: "42\n99", retry_ms: 1500)
     assert_equal "event: ping\nid: 42 99\nretry: 1500\ndata: {\"ok\":true}\n\n", meta
     assert_equal ": keep line\n\n", Cuecard::SSE.comment("keep\nline")
+    bad = (+"\xFF\xFE").force_encoding(Encoding::UTF_8)
+    assert Cuecard::SSE.frame(bad).valid_encoding?
   end
 
   def test_split_chunks_handles_nil_zero_and_invalid_utf8

@@ -288,8 +288,8 @@ module Cuecard
 
     def unique_variant(item_schema, root, rng, visited_refs, seen, step)
       if RefMerger.non_empty_array?(item_schema["enum"])
-        unused = item_schema["enum"].find { |val| !seen.key?(canonical_key(val)) }
-        return deep_dup(unused) unless unused.nil?
+        unused_idx = item_schema["enum"].index { |val| !seen.key?(canonical_key(val)) }
+        return deep_dup(item_schema["enum"][unused_idx]) unless unused_idx.nil?
       end
 
       key_fn = method(:canonical_key)

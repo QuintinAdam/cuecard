@@ -7,7 +7,8 @@ module Cuecard
     module_function
 
     def frame(data, event: nil, id: nil, retry_ms: nil)
-      payload = data.is_a?(String) ? data : JSON.generate(data)
+      raw = data.is_a?(String) ? data : JSON.generate(data)
+      payload = raw.encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
       lines = []
       lines << "event: #{sanitize_field(event)}" unless event.nil? || event.to_s.empty?
       lines << "id: #{sanitize_field(id)}" unless id.nil?
@@ -15,7 +16,7 @@ module Cuecard
       payload.split(/\r\n|\r|\n/, -1).each do |line|
         lines << "data: #{line}"
       end
-      "#{lines.join("\n")}\n\n".encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
+      "#{lines.join("\n")}\n\n"
     end
 
     def comment(text = "keepalive")

@@ -35,6 +35,7 @@ module Cuecard
         [
           "POST #{prefix}/chat/completions",
           "POST #{prefix}/responses",
+          "POST #{prefix}/responses/input_tokens",
           "POST #{prefix}/embeddings",
           "GET #{prefix}/models"
         ]

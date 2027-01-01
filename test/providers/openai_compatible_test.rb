@@ -34,7 +34,8 @@ class OpenAICompatibleProviderTest < Minitest::Test
 
     assert provider.match?("POST", "/v1/chat/completions")
     assert provider.match?("POST", "/v1/responses")
-    assert_equal ["POST /v1/chat/completions", "POST /v1/responses", "POST /v1/embeddings", "GET /v1/models"],
+    assert_equal ["POST /v1/chat/completions", "POST /v1/responses", "POST /v1/responses/input_tokens",
+                  "POST /v1/embeddings", "GET /v1/models"],
                  provider.endpoint_descriptions
 
     res = mock.post("/v1/chat/completions",

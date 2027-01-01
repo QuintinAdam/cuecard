@@ -15,7 +15,9 @@ module Cuecard
       def connect
         if Cuecard::Guard.enabled?
           Cuecard::Guard.check!(address)
-          Cuecard::Guard.check!(conn_address) if respond_to?(:conn_address) && conn_address && conn_address != address
+          if respond_to?(:conn_address, true) && conn_address && conn_address != address
+            Cuecard::Guard.check!(conn_address)
+          end
         end
         super
       end

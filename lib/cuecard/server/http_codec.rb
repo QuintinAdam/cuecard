@@ -77,7 +77,7 @@ module Cuecard
         buffer = String.new("", encoding: Encoding::BINARY)
         loop do
           size_line = read_line(socket, read_timeout)
-          break unless size_line
+          raise RequestError.new("Truncated chunked request body", status: 400) unless size_line
 
           size_token = size_line.strip.split(";", 2).first.to_s
           raise RequestError.new("Invalid chunk size", status: 400) unless size_token.match?(/\A\h+\z/)
@@ -90,7 +90,8 @@ module Cuecard
           raise RequestError.new("Chunked body too large", status: 413) if buffer.bytesize + chunk_size > MAX_BODY_BYTES
 
           buffer << read_exact_bytes(socket, chunk_size, read_timeout)
-          read_line(socket, read_timeout)
+          trailer = read_line(socket, read_timeout)
+          raise RequestError.new("Malformed chunk terminator", status: 400) unless trailer == ""
         end
         buffer
       end

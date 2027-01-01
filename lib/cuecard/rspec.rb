@@ -17,6 +17,7 @@ module Cuecard
       base.after(:each) do
         cuecard.reset!
         cuecard.unmount!
+      ensure
         if defined?(@_cuecard_previous_guard) && !@_cuecard_previous_guard.nil?
           @_cuecard_previous_guard ? Guard.enable! : Guard.disable!
           @_cuecard_previous_guard = nil
