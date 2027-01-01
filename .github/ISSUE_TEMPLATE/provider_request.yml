@@ -1,0 +1,33 @@
+name: Provider adapter request
+description: Request support for a new LLM provider or API endpoint
+title: "[Provider]: "
+labels: ["provider", "enhancement"]
+body:
+  - type: input
+    id: provider
+    attributes:
+      label: Provider name & base URL
+      placeholder: "e.g., AWS Bedrock, Google Vertex AI, Cohere, Mistral"
+    validations:
+      required: true
+  - type: dropdown
+    id: compatibility
+    attributes:
+      label: Wire format
+      options:
+        - OpenAI-compatible (/v1/chat/completions or /v1/responses)
+        - Custom REST + SSE format
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: docs
+    attributes:
+      label: Official API / Ruby SDK documentation link
+    validations:
+      required: true
+  - type: textarea
+    id: features
+    attributes:
+      label: Required capabilities
+      placeholder: "Structured outputs, tool calling, SSE streaming, error envelopes..."

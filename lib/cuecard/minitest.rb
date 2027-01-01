@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "guard"
+require_relative "../cuecard"
 require_relative "harness"
 
 module Cuecard

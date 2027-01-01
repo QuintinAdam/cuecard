@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Usage Guide & Documentation Hub
+    url: https://quintinadam.github.io/cuecard/guide/
+    about: Quick-start guides for Minitest, RSpec, RubyLLM, and the local dev server.
+  - name: Report a Security Vulnerability
+    url: https://github.com/QuintinAdam/cuecard/security/advisories/new
+    about: Please disclose security issues privately rather than opening a public issue.

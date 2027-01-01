@@ -1,0 +1,43 @@
+name: Bug report
+description: Report a wire-contract mismatch, crash, or unexpected behavior in Cuecard
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: A clear summary of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options:
+        - Minitest (in-process WebMock)
+        - RSpec (in-process WebMock)
+        - Dev CLI (`exe/cuecard`)
+        - RubyLLM integration
+        - Rails generator / Railtie
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      placeholder: "cuecard 0.1.0, Ruby 3.4, Rack 3.2, anthropic 2.25.0, ruby_llm 2.3.0"
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      render: ruby
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Error output or mismatched payload
+      render: text

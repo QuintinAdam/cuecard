@@ -1,0 +1,29 @@
+cff-version: 1.2.0
+message: "If you use or reference Cuecard in your work, please cite it using this metadata."
+title: "Cuecard: Schema-Aware Local Mock LLM Server and Test Harness for Ruby and Rails"
+type: software
+authors:
+  - given-names: Quintin
+    family-names: Adam
+license: MIT
+repository-code: "https://github.com/QuintinAdam/cuecard"
+url: "https://quintinadam.github.io/cuecard/guide/"
+keywords:
+  - ruby
+  - rails
+  - llm
+  - testing
+  - mock-server
+  - rack
+  - minitest
+  - rspec
+  - rubyllm
+  - anthropic
+  - openai
+  - gemini
+abstract: >-
+  Cuecard is an MIT-licensed, zero-Rails, pure-Rack mock LLM server and testing
+  harness for Ruby and Rails that synthesizes deterministic replies directly from
+  incoming JSON Schemas and tool definitions across Anthropic, OpenAI, Google
+  Gemini, and RubyLLM — both in-process via WebMock and over localhost with live
+  SSE streaming and filesystem fault-injection flags.

@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Ruby ${{ matrix.ruby }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ["3.2", "3.3", "3.4"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Ruby ${{ matrix.ruby }}
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: true
+
+      - name: Run Minitest suite
+        run: bundle exec rake test
+
+      - name: Run RSpec suite
+        run: bundle exec rake spec
+
+      - name: Run RuboCop
+        if: matrix.ruby == '3.4'
+        run: bundle exec rubocop
+
+      - name: Build gem package
+        if: matrix.ruby == '3.4'
+        run: gem build cuecard.gemspec
