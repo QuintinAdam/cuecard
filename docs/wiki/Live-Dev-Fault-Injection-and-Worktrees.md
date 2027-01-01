@@ -29,4 +29,4 @@ Flag countdowns are synchronized with both an in-process `Monitor` and `File::LO
 
 ## Parallel Git Worktrees
 
-`exe/cuecard` honors `CUECARD_PORT` (and `FAKE_LLM_PORT`), `CUECARD_HOST`, `CUECARD_DELAY` (and `DELAY`), and `CUECARD_STATE_DIR`. Give each git worktree its own port and point `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, and `GEMINI_API_BASE` at it. See `templates/worktree.env.example` and `templates/Procfile.dev.tt`.
+`exe/cuecard` honors `CUECARD_PORT` (and legacy `FAKE_LLM_PORT`), `CUECARD_HOST`, `CUECARD_DELAY`, and `CUECARD_STATE_DIR`. Give each git worktree its own port and point `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL` (with `/v1`), and `GEMINI_API_BASE` (with `/v1beta`) at it. See `templates/worktree.env.example` and `templates/Procfile.dev.tt`.

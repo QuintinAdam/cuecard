@@ -1,6 +1,6 @@
 # Cuecard Architecture RFC
 
-> **Status:** Phase 0 RFC (awaiting approval before Phase 1 implementation)
+> **Status:** Implemented in `v0.1.0`
 > **Gem:** `cuecard` (RubyGems & GitHub `QuintinAdam/cuecard` verified available)
 > **Runtime Requirement:** Ruby `>= 3.2`, `rack >= 2.2, < 4.0` (zero Rails dependency in core)
 
@@ -12,7 +12,7 @@ Teams building AI features in Ruby and Rails currently face two bad options: bur
 
 1. **Zero-Rails Core:** `rack` is the sole runtime dependency. No ActiveSupport, no Railtie loaded unless Rails is explicitly present, no mandatory web server gem.
 2. **One Engine, Two Modes:**
-   - **In-Process Test Mode (Minitest & RSpec):** Mounts directly into WebMock via `.to_rack` — zero ports, zero background processes, ~0.1 ms/call, deterministic `seed:`.
+   - **In-Process Test Mode (Minitest & RSpec):** Mounts directly into WebMock via `.to_rack` — zero ports, zero background processes, ~0.27 ms/call, deterministic `seed:`.
    - **Local HTTP Server Mode (Dev, System Tests, Parallel Worktrees, CI):** Serves the exact same `Cuecard::App` via `exe/cuecard` with configurable latency, live SSE streaming, one-line stderr request logging, and instant filesystem fault-injection flags usable by Rails, Sidekiq, Playwright/Capybara, or non-Ruby clients (`curl`, Node, Python).
 3. **Schema-Aware by Default, Programmable When Needed:** Incoming JSON Schemas and tool schemas are synthesized on the fly into valid, deterministic JSON. When a schema cannot express a business invariant (e.g., uniqueness across prior turns, domain-specific IDs, error edge cases), users register clean Ruby matchers called **Cue Cards**.
 4. **Authentic Wire Contracts:** Every provider adapter speaks the real provider's request, response, streaming SSE, header, and error envelope contracts verified against `anthropic` v2.25.0, `openai` v1.21.1, `ruby-openai` v8.3.0, `ruby_llm` v2.3.0, and the Google Gemini v1beta REST API.
@@ -22,7 +22,7 @@ Teams building AI features in Ruby and Rails currently face two bad options: bur
 
 ```mermaid
 flowchart LR
-  subgraph Tests["In-Process Tests (~0.1 ms, zero ports)"]
+  subgraph Tests["In-Process Tests (~0.27 ms, zero ports)"]
     MT["Minitest (Cuecard::Minitest)"]
     RS["RSpec (Cuecard::RSpec)"]
     WM["WebMock .to_rack"]

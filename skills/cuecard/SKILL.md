@@ -18,17 +18,17 @@ class SummaryServiceTest < Minitest::Test
   include Cuecard::Minitest
 
   def test_structured_output
-    cuecard.on_schema("Summary") do |_req|
-      Cuecard.json("headline" => "Quarterly update", "points" => ["Shipped v1"])
+    cuecard.on_schema(name: "Summary") do |_req|
+      Cuecard.json({ "headline" => "Quarterly update", "points" => ["Shipped v1"] })
     end
 
     result = SummaryService.call("Notes...")
     assert_equal "Quarterly update", result["headline"]
-    assert_cuecard_requested(prompt: "Notes...")
+    assert_llm_called(prompt: "Notes...")
   end
 
   def test_rate_limit_recovery
-    cuecard.faults.rate_limit_next!(1, retry_after: 1)
+    cuecard.rate_limit_next!(1, retry_after: 1)
     # Exercise retry logic here
   end
 end
@@ -50,7 +50,7 @@ RSpec.describe SummaryService do
     end
 
     described_class.call("Where is order 42?")
-    expect(cuecard.recorder.called_tools).to include("lookup_order")
+    expect(cuecard).to have_called_llm_tool("lookup_order")
   end
 end
 ```
@@ -62,7 +62,7 @@ Route RubyLLM through Cuecard in tests or dev:
 ```ruby
 require "cuecard/integrations/ruby_llm"
 
-Cuecard.configure_ruby_llm!(base_url: "http://127.0.0.1:4700")
+Cuecard.configure_ruby_llm!(url: "http://127.0.0.1:4700")
 ```
 
 ## 4. Dev CLI Server
@@ -80,7 +80,7 @@ Useful flags:
 - `-s`, `--state-dir DIR` (env: `CUECARD_STATE_DIR`, default: `tmp/cuecard`)
 - `-c`, `--config PATH` (default: `config/cuecard.rb` if present)
 - `--seed SEED` (deterministic schema synthesis seed)
-- `--server auto|puma|webrick|simple` (auto selects Puma → WEBrick → stdlib TCPServer)
+- `--server auto|puma|webrick|simple` (auto selects Puma -> WEBrick -> stdlib TCPServer)
 - `--auto-call-tools` (call first tool automatically when no responder matches)
 - `--max-requests N` (default: `500`)
 - `-q`, `--quiet`
@@ -90,7 +90,7 @@ Point your app at the server via env vars:
 ```bash
 ANTHROPIC_BASE_URL=http://127.0.0.1:4700
 OPENAI_BASE_URL=http://127.0.0.1:4700/v1
-GEMINI_API_BASE=http://127.0.0.1:4700
+GEMINI_API_BASE=http://127.0.0.1:4700/v1beta
 ```
 
 Inspect or clear recorded requests over HTTP:
@@ -116,4 +116,11 @@ Remove the files to return to normal immediately.
 
 ## 6. Real-Call Guard
 
-Cuecard enables `real_call_guard` by default so tests never accidentally hit live Anthropic, OpenAI, or Google Gemini APIs. Keep `REAL_LLM=0` in local env files and CI. Only opt into live calls explicitly when running manual prompt-quality evaluations.
+Cuecard enables `Cuecard.config.real_call_guard` by default so `Net::HTTP` calls never accidentally hit live Anthropic, OpenAI, or Google Gemini APIs in tests. Leave `REAL_LLM` unset (or set to any value other than `"1"`) in local env files and CI. Explicitly opt into live calls only when running manual evaluations:
+
+```bash
+REAL_LLM=1 bundle exec rake test        # allow all providers
+REAL_ANTHROPIC=1 bundle exec rake test  # allow Anthropic only
+REAL_OPENAI=1 bundle exec rake test     # allow OpenAI only
+REAL_GEMINI=1 bundle exec rake test     # allow Gemini only
+```

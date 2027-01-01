@@ -13,7 +13,7 @@ bundle exec rake   # runs Minitest + RSpec + RuboCop
 
 ## Requirements
 
-- Ruby `>= 3.2` (CI tests `3.2`, `3.3`, and `3.4`).
+- Ruby `>= 3.2` (CI tests `3.2`, `3.3`, `3.4`, and `4.0`).
 - `rack >= 2.2, < 4.0` is the **only runtime dependency** in `cuecard.gemspec`. Please do not add runtime gems or Rails requirements to core.
 
 ## Running Checks

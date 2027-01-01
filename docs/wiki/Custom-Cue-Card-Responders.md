@@ -1,6 +1,6 @@
 # Custom Cue Card Responders
 
-When a JSON Schema cannot express a business invariant (for example, returning unique suggestions not shown in previous turns), register a **Cue Card** responder. The exact same DSL works in Minitest, RSpec, and `config/cuecard.rb`.
+When a JSON Schema cannot express a business invariant (for example, returning unique suggestions not shown in previous turns), register a **Cue Card** responder. Use bare `on_*` in `config/cuecard.rb`, or prefix with `cuecard.` inside Minitest and RSpec tests.
 
 ## Matchers
 
@@ -29,7 +29,7 @@ end
 
 - `Hash` or `Array` → JSON response (`Cuecard.json(...)`)
 - `String` → Text response (`Cuecard.text(...)`)
-- `Cuecard.tool_call("name", order_id: "1")` → Tool call (accepts either a positional Hash or kwargs)
+- `Cuecard.tool_call("name", order_id: "1")` → Tool call (accepts either a positional Hash or kwargs; pass a positional Hash if a tool argument is named `id`, `text`, `status`, `usage`, `chunks`, `delay`, or `headers`)
 - `Cuecard.tool_calls([...])` → Multiple parallel tool calls
 - `Cuecard.error(status, message, retry_after: nil)` → Provider-authentic error envelope
 - `nil` → Fall through to schema synthesis / default reply

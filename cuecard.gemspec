@@ -28,10 +28,9 @@ Gem::Specification.new do |spec|
     "rubygems_mfa_required" => "true"
   }
 
-  spec.files = Dir.glob(
-    "{exe,lib,skills,templates}/**/*",
-    File::FNM_DOTMATCH
-  ).reject { |path| File.directory?(path) } + %w[
+  spec.files = Dir.glob("{exe,lib,skills,templates}/**/*").reject do |path|
+    File.directory?(path) || File.basename(path).start_with?(".")
+  end + %w[
     LICENSE
     README.md
     CHANGELOG.md

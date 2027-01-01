@@ -11,6 +11,7 @@ permissions:
 jobs:
   release:
     name: Test, Release & Publish to RubyGems
+    environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -22,6 +23,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Verify tag matches Cuecard::VERSION
+        run: |
+          version=$(ruby -Ilib -rcuecard/version -e 'print Cuecard::VERSION')
+          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match Cuecard::VERSION (v${version})"
+            exit 1
+          fi
+
       - name: Set up Ruby 3.4
         uses: ruby/setup-ruby@v1
         with:
@@ -31,13 +40,13 @@ jobs:
       - name: Run full suite
         run: bundle exec rake
 
-      - name: Build gem
-        run: gem build cuecard.gemspec
-
       - name: Publish to RubyGems via Trusted Publishing
         uses: rubygems/release-gem@v1
         with:
           setup-trusted-publisher: true
+
+      - name: Build gem archive for GitHub Release
+        run: gem build cuecard.gemspec
 
       - name: Create GitHub Release
         env:

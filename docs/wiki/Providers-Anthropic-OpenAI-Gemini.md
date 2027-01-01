@@ -4,10 +4,10 @@ Cuecard mirrors real provider wire contracts verified against `anthropic 2.25.0`
 
 | Provider | Endpoints | Structured Outputs | Tools | Overload / Rate Limit |
 | --- | --- | --- | --- | --- |
-| **Anthropic** | `POST /v1/messages` | `output_config.format.schema` (+ legacy `output_format`) | `tools` / `tool_choice` → `tool_use` | `529 overloaded_error` / `429 rate_limit_error` |
-| **OpenAI Responses** | `POST /v1/responses` | `text.format.schema` | flat `tools` → `function_call` | `503 service_unavailable_error` / `429 rate_limit_exceeded` |
-| **OpenAI Chat Completions** | `POST /v1/chat/completions` | `response_format.json_schema.schema` / `json_object` | nested `tools[].function` → `tool_calls` | `503 service_unavailable_error` / `429 rate_limit_exceeded` |
-| **Google Gemini** | `POST /v1beta/models/:model:generateContent`<br>`:streamGenerateContent` | `responseJsonSchema` & uppercase `responseSchema` | `functionDeclarations` → `functionCall` | `503 UNAVAILABLE` / `429 RESOURCE_EXHAUSTED` + `RetryInfo` |
+| **Anthropic** | `POST /v1/messages`, `/count_tokens`, `GET /v1/models` | `output_config.format.schema` (+ legacy `output_format`) | `tools` / `tool_choice` → `tool_use` | `529 overloaded_error` / `429 rate_limit_error` |
+| **OpenAI Responses** | `POST /v1/responses`, `/input_tokens`, `GET /v1/models` | `text.format.schema` | flat `tools` → `function_call` | `503 server_error` / `429 rate_limit_error` (`rate_limit_exceeded`) |
+| **OpenAI Chat Completions** | `POST /v1/chat/completions`, `/embeddings`, `GET /v1/models` | `response_format.json_schema.schema` / `json_object` | nested `tools[].function` → `tool_calls` | `503 server_error` / `429 rate_limit_error` (`rate_limit_exceeded`) |
+| **Google Gemini** | `POST /v1beta/models/:model:generateContent`<br>`:streamGenerateContent`, `:embedContent`, `:batchEmbedContents`, `:countTokens`, `GET /v1beta/models` | `responseJsonSchema` & uppercase `responseSchema` | `functionDeclarations` → `functionCall` | `503 UNAVAILABLE` / `429 RESOURCE_EXHAUSTED` + `RetryInfo` |
 
 ## Streaming Details
 

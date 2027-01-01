@@ -1,6 +1,16 @@
 name: Link Check
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "README.md"
+      - "CONTRIBUTING.md"
+      - "SECURITY.md"
+      - "CODE_OF_CONDUCT.md"
+      - "CHANGELOG.md"
+      - "docs/**"
+      - "skills/**"
   pull_request:
     paths:
       - "README.md"
@@ -9,6 +19,7 @@ on:
       - "CODE_OF_CONDUCT.md"
       - "CHANGELOG.md"
       - "docs/**"
+      - "skills/**"
   schedule:
     - cron: "41 5 * * 3"
   workflow_dispatch:

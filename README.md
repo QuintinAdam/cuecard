@@ -70,8 +70,8 @@ Teams building AI features in Ruby and Rails usually get stuck choosing between 
   - **Minitest & RSpec (in-process, zero ports):** Mounts directly into WebMock via `.to_rack` at **~0.27 ms/call** (`3,735 calls/s` measured across 1,000 structured-output calls).
   - **Dev server & parallel worktrees (HTTP):** Runs the exact same `Cuecard::App` via `bundle exec cuecard --port 4700` with realistic latency, live SSE streaming, and atomic filesystem fault-injection flags usable by Rails, Sidekiq, Playwright, `curl`, Node, or Python.
 - **Zero Rails in core:** `rack >= 2.2, < 4.0` is the **sole runtime dependency**. Compatible with Rack 2 & Rack 3 and Ruby 3.2–4.0.
-- **Schema-aware by default:** Synthesizes valid, seeded deterministic JSON directly from `type`, `properties`, `required`, `items`, `const`, `enum`, `$ref`/`$defs`/`definitions` (with cycle protection), `anyOf`/`oneOf`/`allOf`, `minItems`/`maxItems`/`uniqueItems`, `minimum`/`maximum`/`multipleOf`, `minLength`/`maxLength`, `format` (`email`, `uri`, `date`, `date-time`, `uuid`, `ipv4`, `hostname`), and Gemini uppercase OpenAPI 3.03 types.
-- **Real-API safety guard:** Blocks accidental unstubbed calls to `api.anthropic.com`, `api.openai.com`, and `generativelanguage.googleapis.com` in tests unless explicitly opted in with `REAL_LLM=1`.
+- **Schema-aware by default:** Synthesizes valid, seeded deterministic JSON directly from `type`, `properties`, `required`, `items` (incl. `false` & tuples), `prefixItems`, `const`, `enum`, `$ref`/`$defs`/`definitions` (with cycle protection & sibling keywords), `anyOf`/`oneOf`/`allOf` (constraint intersections), `minItems`/`maxItems`/`uniqueItems`, `minimum`/`maximum`/`exclusiveMinimum`/`exclusiveMaximum`/`multipleOf`, `minLength`/`maxLength`, `format` (`email`, `uri`, `date`, `time`, `date-time`, `duration`, `uuid`, `ipv4`, `ipv6`, `hostname`, `byte`, `json-pointer`, `regex`), and Gemini uppercase OpenAPI 3.03 types.
+- **Real-API safety guard:** Blocks accidental unstubbed `Net::HTTP` calls to `api.anthropic.com`, `api.openai.com`, and `generativelanguage.googleapis.com` in tests unless explicitly opted in with `REAL_LLM=1`.
 
 ---
 
@@ -186,10 +186,10 @@ Verified end-to-end against real upstream gems (`anthropic 2.25.0`, `openai 1.21
 
 | Provider | Endpoints | Structured Output | Tool Use | Streaming | Fault Envelopes |
 | --- | --- | --- | --- | --- | --- |
-| **Anthropic** | `POST /v1/messages` | `output_config.format.schema` (+ legacy `output_format`) | `tools` → `tool_use` | `event:` SSE → `message_stop` | `529 overloaded_error` / `429 rate_limit_error` |
-| **OpenAI Responses** | `POST /v1/responses` | `text.format.schema` | flat `tools` → `function_call` | `event:` SSE + `sequence_number` | `503 service_unavailable_error` / `429 rate_limit_exceeded` |
-| **OpenAI Chat** | `POST /v1/chat/completions` | `response_format.json_schema.schema` | nested `tools[].function` | `data:` SSE + `[DONE]` | `503 service_unavailable_error` / `429 rate_limit_exceeded` |
-| **Google Gemini** | `POST /v1beta/models/:model:generateContent`<br>`:streamGenerateContent` | `responseJsonSchema` & OpenAPI `responseSchema` | `functionDeclarations` → `functionCall` | `?alt=sse` or JSON array | `503 UNAVAILABLE` / `429 RESOURCE_EXHAUSTED` + `RetryInfo` |
+| **Anthropic** | `POST /v1/messages`, `/count_tokens`, `GET /v1/models` | `output_config.format.schema` (+ legacy `output_format`) | `tools` → `tool_use` | `event:` SSE → `message_stop` | `529 overloaded_error` / `429 rate_limit_error` |
+| **OpenAI Responses** | `POST /v1/responses`, `/input_tokens`, `GET /v1/models` | `text.format.schema` | flat `tools` → `function_call` | `event:` SSE + `sequence_number` | `503 server_error` / `429 rate_limit_error` (`rate_limit_exceeded`) |
+| **OpenAI Chat** | `POST /v1/chat/completions`, `/embeddings`, `GET /v1/models` | `response_format.json_schema.schema` | nested `tools[].function` | `data:` SSE + `[DONE]` | `503 server_error` / `429 rate_limit_error` (`rate_limit_exceeded`) |
+| **Google Gemini** | `POST /v1beta/models/:model:generateContent`<br>`:streamGenerateContent`, `:embedContent`, `:batchEmbedContents`, `:countTokens`, `GET /v1beta/models` | `responseJsonSchema` & OpenAPI `responseSchema` | `functionDeclarations` → `functionCall` | `?alt=sse` or JSON array | `503 UNAVAILABLE` / `429 RESOURCE_EXHAUSTED` + `RetryInfo` |
 | **OpenAI-Compatible** | Configurable prefix | Same as OpenAI | Same as OpenAI | Same as OpenAI | Ollama, Groq, Together, DeepSeek, vLLM, OpenRouter |
 
 See [`docs/PROVIDER_MATRIX.md`](docs/PROVIDER_MATRIX.md) for exact payload shapes and SSE sequences.
@@ -198,14 +198,14 @@ See [`docs/PROVIDER_MATRIX.md`](docs/PROVIDER_MATRIX.md) for exact payload shape
 
 ## Custom Cue Card Responders
 
-When a JSON Schema alone can't express a business rule, register a **Cue Card** matcher (LIFO precedence, works identically in Minitest, RSpec, and `config/cuecard.rb`):
+When a JSON Schema alone can't express a business rule, register a **Cue Card** matcher (LIFO precedence; use bare `on_*` in `config/cuecard.rb`, or prefix with `cuecard.` inside Minitest/RSpec tests):
 
 ```ruby
-on_schema(properties: %w[label summary], name: "Ticket") { |req| { label: "bug", summary: "Model: #{req.model}" } }
-on_tool("lookup_order") { Cuecard.tool_call("lookup_order", order_id: "ORD-1001") }
-on_prompt(/refund/i, once: true) { "Refund queued." }
-on_model(/haiku/) { "Fast deterministic answer." }
-on_provider(:gemini) { "Hello from Gemini Cuecard." }
+cuecard.on_schema(properties: %w[label summary], name: "Ticket") { |req| { label: "bug", summary: "Model: #{req.model}" } }
+cuecard.on_tool("lookup_order") { Cuecard.tool_call("lookup_order", order_id: "ORD-1001") }
+cuecard.on_prompt(/refund/i, once: true) { "Refund queued." }
+cuecard.on_model(/haiku/) { "Fast deterministic answer." }
+cuecard.on_provider(:gemini) { "Hello from Gemini Cuecard." }
 ```
 
 ## Real-API Safety Guard

@@ -37,7 +37,7 @@ The **Cuecard** mark combines three instantly recognizable cues:
 
 Avoid generic robot heads, brain icons, neon purple AI gradients, or sparkles. Cuecard feels tactile, studio-crafted, and engineered for Rubyists.
 
-## 5. Planned Phase 3 Media Deliverables
+## 5. Phase 3 Media Deliverables *(Delivered)*
 
 | Asset | Path | Dimensions / Spec |
 | --- | --- | --- |
@@ -50,5 +50,5 @@ Avoid generic robot heads, brain icons, neon purple AI gradients, or sparkles. C
 ## 6. Voice & Tone
 
 - **Direct and practical:** Lead with working Ruby code in the first screen.
-- **Concrete numbers over adjectives:** Say `~0.1 ms/call`, `$0.00 API spend`, `1 runtime dependency (rack)` instead of "blazingly fast" or "next-gen."
+- **Concrete numbers over adjectives:** Say `~0.27 ms/call`, `$0.00 API spend`, `1 runtime dependency (rack)` instead of "blazingly fast" or "next-gen."
 - **Honest scope:** Clearly label what Cuecard mocks (HTTP wire contracts, schemas, tools, streaming, faults) and what it does not replace (real prompt-quality evals against live models).

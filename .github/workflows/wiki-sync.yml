@@ -29,11 +29,24 @@ jobs:
         run: |
           set -euo pipefail
           wiki_dir="$RUNNER_TEMP/wiki"
-          if ! git clone "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git" "$wiki_dir" 2>/dev/null; then
-            echo "::notice::GitHub Wiki is not initialized yet. Enable Settings -> Features -> Wikis and create one placeholder page, then re-run this workflow."
-            exit 0
+          if ! clone_err=$(git clone "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git" "$wiki_dir" 2>&1); then
+            if echo "$clone_err" | grep -qiE "repository not found|not found"; then
+              echo "::notice::GitHub Wiki is not initialized yet. Enable Settings -> Features -> Wikis and create one placeholder page, then re-run this workflow."
+              exit 0
+            fi
+            echo "::error::Failed to clone wiki repository: ${clone_err}"
+            exit 1
           fi
+          rm -f "$wiki_dir"/*.md
           cp docs/wiki/*.md "$wiki_dir/"
+          # GitHub Wiki pages use extensionless internal links; strip .md suffixes added for repo browsing.
+          ruby -e '
+            Dir.glob(ARGV[0] + "/*.md").each do |path|
+              text = File.read(path)
+              updated = text.gsub(/\]\(([A-Za-z0-9_-]+)\.md\)/, "](\\1)")
+              File.write(path, updated) if updated != text
+            end
+          ' "$wiki_dir"
           cd "$wiki_dir"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

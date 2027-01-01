@@ -7,13 +7,13 @@
 
 ## Quick Navigation
 
-1. [Minitest Guide](Minitest-Guide) — Auto-mounting, assertions, fault injection, and real-call safety guard.
-2. [RSpec Guide](RSpec-Guide) — Lifecycle hooks, fluent matchers, and example isolation.
-3. [Using with RubyLLM](Using-with-RubyLLM) — One-line setup for `ruby_llm` 2.x across Anthropic, OpenAI Responses, OpenAI Chat Completions, and Gemini.
-4. [Providers: Anthropic, OpenAI & Gemini](Providers-Anthropic-OpenAI-Gemini) — Verified wire contracts, streaming frames, and error envelopes.
-5. [Custom Cue Card Responders](Custom-Cue-Card-Responders) — LIFO matchers, `once:` / `times:`, and multi-turn tool loops.
-6. [Live Dev Fault Injection & Worktrees](Live-Dev-Fault-Injection-and-Worktrees) — `exe/cuecard`, `Procfile.dev`, parallel git worktrees, and live `fail`/`busy`/`rate_limit`/`delay` flags.
-7. [Writing a Custom Provider](Writing-a-Custom-Provider) — Extending `Cuecard::Providers::OpenAICompatible` or `Cuecard::Providers::Base`.
+1. [Minitest Guide](Minitest-Guide.md) — Auto-mounting, assertions, fault injection, and real-call safety guard.
+2. [RSpec Guide](RSpec-Guide.md) — Lifecycle hooks, fluent matchers, and example isolation.
+3. [Using with RubyLLM](Using-with-RubyLLM.md) — One-line setup for `ruby_llm` 2.x across Anthropic, OpenAI Responses, OpenAI Chat Completions, and Gemini.
+4. [Providers: Anthropic, OpenAI & Gemini](Providers-Anthropic-OpenAI-Gemini.md) — Verified wire contracts, streaming frames, and error envelopes.
+5. [Custom Cue Card Responders](Custom-Cue-Card-Responders.md) — LIFO matchers, `once:` / `times:`, and multi-turn tool loops.
+6. [Live Dev Fault Injection & Worktrees](Live-Dev-Fault-Injection-and-Worktrees.md) — `exe/cuecard`, `Procfile.dev`, parallel git worktrees, and live `fail`/`busy`/`rate_limit`/`delay` flags.
+7. [Writing a Custom Provider](Writing-a-Custom-Provider.md) — Extending `Cuecard::Providers::OpenAICompatible` or `Cuecard::Providers::Base`.
 
 ## Installation
 

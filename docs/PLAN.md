@@ -1,20 +1,20 @@
 # Cuecard Execution Plan
 
-## Phase 0 — Research, Naming & Architecture RFC *(Complete — Awaiting Sign-Off)*
+## Phase 0 — Research, Naming & Architecture RFC *(Complete)*
 
 - [x] Verify `cuecard` availability:
   - **RubyGems.org:** HTTP `404` (`cuecard` is available).
   - **GitHub:** `QuintinAdam/cuecard` is available (only unrelated older repo `joshuam/cuecards` exists in Ruby search).
 - [x] Local toolchain check:
   - Rubies installed via `mise`: `3.3.4`, `3.3.6`, `3.3.11`, `3.4.8`, `3.4.12`, `3.4.13`, `4.0.1` (default).
-  - Media tools: `ffmpeg` and `isocast` installed (`vhs` not installed; Phase 3B will use `isocast` / scripted terminal capture + `ffmpeg`).
+  - Media tools: `ffmpeg` and scripted terminal recording.
 - [x] Parallel research sessions completed:
   - Official `anthropic` gem (`2.25.0`) + Messages API + SSE + errors.
   - Official `openai` gem (`1.21.1`) + `ruby-openai` (`8.3.0`) + `/v1/responses` + `/v1/chat/completions` + SSE + errors.
   - `ruby_llm` gem (`2.3.0`) routing/Faraday/WebMock quirks + Google Gemini `v1beta` REST API + SSE + `RetryInfo`.
-- [x] Initialize clean-room repository at `/Users/quintin/Code/cuecard` (`main` branch).
+- [x] Initialize clean-room repository (`main` branch).
 - [x] Author RFC docs: `ARCHITECTURE.md`, `PROVIDER_MATRIX.md`, `BRAND_GUIDE.md`, `PLAN.md`.
-- [ ] **Approval Gate:** User sign-off on RFC & public API before starting Phase 1.
+- [x] **Approval Gate:** RFC & public API finalized for v0.1.0.
 
 ---
 
@@ -75,12 +75,12 @@
 - Retro-modern **Cuecard** logo, `docs/hero-banner.png`, `docs/og-card.png`, `docs/architecture.svg`, crisp terminal screenshots following `docs/BRAND_GUIDE.md`.
 
 ### Session 3B — 30-Second Launch Video & Preview GIF
-- Capture `docs/promo/cuecard-demo.mp4` and `docs/promo/cuecard-preview.gif` (`isocast` / terminal recorder + `ffmpeg`) showing:
+- Capture `docs/promo/cuecard-demo.mp4` and `docs/promo/cuecard-preview.gif` (`ffmpeg`) showing:
   1. Minitest + RSpec suite passing against Claude + `RubyLLM` structured outputs in `<0.5s` with `$0.00` spend.
   2. `echo 2 > tmp/cuecard/busy` live in dev and retries recovering cleanly.
   3. Live SSE streaming in the terminal.
 
-### Session 3C — ChiRen-Grade Docs, Wiki, Governance & CI
+### Session 3C — Production Docs, Wiki, Governance & CI
 - `README.md`, `docs/wiki/` (8 pages + `_Sidebar.md`) + `wiki-sync.yml`.
 - `docs/guide/index.html` + `pages.yml`.
 - `docs/ROADMAP.md`, `LICENSE` (MIT), `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `CHANGELOG.md`, `CITATION.cff`.

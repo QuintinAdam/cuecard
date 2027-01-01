@@ -11,7 +11,7 @@
 
 | Capability | Anthropic Messages | OpenAI Responses | OpenAI Chat Completions | Google Gemini `v1beta` |
 | --- | --- | --- | --- | --- |
-| **Endpoint** | `POST /v1/messages` | `POST /v1/responses` | `POST /v1/chat/completions` | `POST /v1beta/models/:model:generateContent`<br>`POST /v1beta/models/:model:streamGenerateContent` |
+| **Endpoint** | `POST /v1/messages`, `POST /v1/messages/count_tokens`, `GET /v1/models` | `POST /v1/responses`, `POST /v1/responses/input_tokens`, `GET /v1/models` | `POST /v1/chat/completions`, `POST /v1/embeddings`, `GET /v1/models` | `POST /v1beta/models/:model:generateContent`<br>`POST /v1beta/models/:model:streamGenerateContent`<br>`:embedContent`, `:batchEmbedContents`, `:countTokens`, `GET /v1beta/models` |
 | **Default Base URL** | `https://api.anthropic.com` (no `/v1`) | `https://api.openai.com/v1` | `https://api.openai.com/v1` | `https://generativelanguage.googleapis.com/v1beta` |
 | **Auth Accepted** | `x-api-key` **and** `Authorization: Bearer` | `Authorization: Bearer` | `Authorization: Bearer` | `x-goog-api-key` **and** `?key=` query param |
 | **Version Header** | Accepts `2023-06-01`, `2026-10-21`, or any | Optional (`OpenAI-Organization`, `OpenAI-Project`) | Optional | N/A |
@@ -22,7 +22,7 @@
 | **SSE Content-Type** | `text/event-stream` | `text/event-stream` | `text/event-stream` | `text/event-stream` (`?alt=sse`)<br>`application/json` array (no `alt=sse`) |
 | **SSE Event Line** | **Required** (`event: <name>`) | **Required** (`event: <name>`) | None (`data:` only) | None (`data:` only) |
 | **SSE Terminal Signal** | `event: message_stop` | `event: response.completed` | `data: [DONE]` | Chunk with `finishReason: "STOP"` |
-| **Overload Fault** | `529 overloaded_error` | `503 service_unavailable_error` | `503 service_unavailable_error` | `503 UNAVAILABLE` |
+| **Overload Fault** | `529 overloaded_error` | `503 server_error` (`code: "server_is_overloaded"`) | `503 server_error` (`code: "server_is_overloaded"`) | `503 UNAVAILABLE` |
 | **Rate Limit Fault** | `429 rate_limit_error` + `retry-after` | `429 rate_limit_error` + `retry-after` | `429 rate_limit_error` + `retry-after` | `429 RESOURCE_EXHAUSTED` + `google.rpc.RetryInfo` |
 | **Bad Request Fault** | `400 invalid_request_error` | `400 invalid_request_error` | `400 invalid_request_error` | `400 INVALID_ARGUMENT` |
 | **Request ID Header** | `request-id` | `x-request-id` | `x-request-id` | Optional |
@@ -32,8 +32,8 @@
 ### 2.1 Anthropic Messages SSE
 Every frame **must** include an `event:` line (`anthropic` v2.25.0 silently drops frames missing `event:`). Terminated by `event: message_stop` with trailing `\n\n`.
 
-- **Text:** `message_start` → `content_block_start` (`type: "text"`) → `content_block_delta` (`text_delta`…) → `content_block_stop` → `message_delta` (`stop_reason: "end_turn"`, `usage.output_tokens`) → `message_stop`.
-- **Tool Use:** `message_start` → `content_block_start` (`type: "tool_use"`, `id`, `name`, `input: {}`) → `content_block_delta` (`input_json_delta` with `partial_json`…) → `content_block_stop` → `message_delta` (`stop_reason: "tool_use"`) → `message_stop`.
+- **Text:** `message_start` → `content_block_start` (`type: "text"`) → `ping` → `content_block_delta` (`text_delta`…) → `content_block_stop` → `message_delta` (`stop_reason: "end_turn"`, `usage.output_tokens`) → `message_stop`.
+- **Tool Use:** `message_start` → `content_block_start` (`type: "tool_use"`, `id`, `name`, `input: {}`) → `ping` → `content_block_delta` (`input_json_delta` with `partial_json`…) → `content_block_stop` → `message_delta` (`stop_reason: "tool_use"`) → `message_stop`.
 - `anthropic` v2.25.0 automatically JSON-parses accumulated `partial_json` into `block.input` on `content_block_stop`.
 
 ### 2.2 OpenAI Responses SSE
