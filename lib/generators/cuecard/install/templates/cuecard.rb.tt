@@ -1,0 +1,27 @@
+# frozen_string_literal: true
+
+# Cuecard responders ("Cue Cards") loaded by `bundle exec cuecard --config config/cuecard.rb`.
+# Unmatched requests with a JSON Schema are synthesized deterministically automatically.
+
+seed 42
+delay 0.0
+stream_chunks 3
+
+# Match by prompt regex:
+# on_prompt(/urgent/i) do
+#   { priority: "high", summary: "Escalated request" }
+# end
+
+# Match by structured output schema properties:
+# on_schema(properties: %w[label summary]) do |_req|
+#   { label: "billing", summary: "Sample Cuecard summary" }
+# end
+
+# Match by tool name (only fires before tool results arrive unless after_result: true):
+# on_tool("lookup_order") do |_req|
+#   Cuecard.tool_call("lookup_order", { order_id: "ORD-1001" })
+# end
+
+# Match by provider or model:
+# on_provider(:anthropic) { |_req| Cuecard.text("Anthropic reply from Cuecard") }
+# on_model(/mini|haiku/) { |_req| Cuecard.text("Fast model reply from Cuecard") }

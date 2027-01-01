@@ -1,0 +1,9 @@
+# frozen_string_literal: true
+
+if Rails.env.test?
+  require "cuecard/guard"
+  Cuecard::Guard.enable! if Cuecard.config.real_call_guard
+elsif Rails.env.development? && ENV["CUECARD_URL"]
+  require "cuecard/integrations/ruby_llm"
+  Cuecard::Integrations::RubyLLM.configure!(url: ENV["CUECARD_URL"])
+end
