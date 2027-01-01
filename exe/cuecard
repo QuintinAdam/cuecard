@@ -1,0 +1,102 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+lib_dir = File.expand_path("../lib", __dir__)
+$LOAD_PATH.unshift(lib_dir) if File.directory?(lib_dir) && !$LOAD_PATH.include?(lib_dir)
+
+require "optparse"
+require "cuecard"
+require "cuecard/server/runner"
+
+$stdout.sync = true
+
+LIVE_FLAGS_HELP = <<~HELP
+
+  Live flag files (inside --state-dir):
+    touch <dir>/fail            Return HTTP 400 until deleted (file text becomes error message)
+    echo 2 > <dir>/busy         Return overload (529/503) for next 2 requests, auto-decrements
+    echo 2:5 > <dir>/rate_limit Return HTTP 429 (Retry-After: 5) for next 2 requests, auto-decrements
+    echo 1.5 > <dir>/delay      Override response delay to 1.5s without restarting
+
+  Introspection endpoints:
+    GET    /health              Server status, version, providers, request count
+    GET    /_cuecard/requests   Recorded requests JSON
+    DELETE /_cuecard/requests   Clear recorded requests
+HELP
+
+def default_options
+  {
+    port: Integer(ENV["CUECARD_PORT"] || ENV["FAKE_LLM_PORT"] || "4700"),
+    host: ENV["CUECARD_HOST"] || "127.0.0.1",
+    delay: Float(ENV["CUECARD_DELAY"] || ENV["DELAY"] || "0.0"),
+    state_dir: ENV["CUECARD_STATE_DIR"] || "tmp/cuecard",
+    config_path: nil,
+    seed: nil,
+    server: "auto",
+    auto_call_tools: false,
+    max_recorded_requests: 500,
+    quiet: false
+  }
+end
+
+def add_network_options(opts, options)
+  opts.on("-p", "--port PORT", Integer, "Port to bind (default: #{options[:port]})") do |v|
+    options[:port] = v
+  end
+  opts.on("-H", "--host HOST", String, "Host interface to bind (default: #{options[:host]})") do |v|
+    options[:host] = v
+  end
+  opts.on("-d", "--delay SECONDS", Float, "Default delay in seconds (default: #{options[:delay]})") do |v|
+    options[:delay] = v
+  end
+  opts.on("-s", "--state-dir DIR", String, "Fault flag directory (default: #{options[:state_dir]})") do |v|
+    options[:state_dir] = v
+  end
+  opts.on("-c", "--config PATH", String, "Config file path (default: config/cuecard.rb if present)") do |v|
+    options[:config_path] = v
+  end
+end
+
+def add_runtime_options(opts, options)
+  opts.on("--seed SEED", String, "Deterministic schema synthesis seed (int or string)") do |v|
+    options[:seed] = v.match?(/\A-?\d+\z/) ? v.to_i : v
+  end
+  opts.on("--server NAME", String, "Adapter: auto, puma, webrick, simple (default: #{options[:server]})") do |v|
+    options[:server] = v
+  end
+  opts.on("--auto-call-tools", "Auto-call first tool when no responder matches") do
+    options[:auto_call_tools] = true
+  end
+  opts.on("--max-requests N", Integer, "Max recorded requests (default: #{options[:max_recorded_requests]})") do |v|
+    options[:max_recorded_requests] = v
+  end
+  opts.on("-q", "--quiet", "Suppress startup banner and request logs") { options[:quiet] = true }
+end
+
+def build_parser(options)
+  OptionParser.new do |opts|
+    opts.banner = "Usage: cuecard [options]"
+    opts.separator ""
+    opts.separator "Options:"
+    add_network_options(opts, options)
+    add_runtime_options(opts, options)
+    opts.on("-v", "--version", "Print Cuecard version and exit") do
+      puts "cuecard #{Cuecard::VERSION}"
+      exit 0
+    end
+    opts.on("-h", "--help", "Show this help message and exit") do
+      puts opts
+      puts LIVE_FLAGS_HELP
+      exit 0
+    end
+  end
+end
+
+begin
+  options = default_options
+  build_parser(options).parse!(ARGV)
+  Cuecard::Server::Runner.new(**options).run
+rescue OptionParser::ParseError, ArgumentError, Cuecard::ConfigurationError => e
+  warn "[cuecard] error: #{e.message}"
+  exit 2
+end
