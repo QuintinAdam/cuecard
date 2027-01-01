@@ -1,7 +1,10 @@
 # frozen_string_literal: true
 
+require "base64"
 require "digest"
 require "time"
+require_relative "schema_synthesizer/merger"
+require_relative "schema_synthesizer/numeric"
 
 module Cuecard
   class SchemaSynthesizer
@@ -12,6 +15,40 @@ module Cuecard
     ].freeze
 
     NO_EXAMPLE = Object.new.freeze
+    MAX_SYNTH_ITEMS = 1_000
+    MAX_SYNTH_STRING_LENGTH = 10_000
+    OBJECT_HINT_KEYS = %w[properties required additionalProperties patternProperties minProperties].freeze
+    ARRAY_HINT_KEYS = %w[prefixItems minItems maxItems uniqueItems].freeze
+    STATIC_FORMATS = {
+      "regex" => "^[a-z]+$"
+    }.freeze
+    DYNAMIC_FORMATS = {
+      "email" => ->(rng) { "user-#{rng.rand(100..999)}@example.com" },
+      "uri" => ->(rng) { "https://example.com/items/#{rng.rand(100..999)}" },
+      "url" => ->(rng) { "https://example.com/items/#{rng.rand(100..999)}" },
+      "iri" => ->(rng) { "https://example.com/items/#{rng.rand(100..999)}" },
+      "uri-reference" => ->(rng) { "/items/#{rng.rand(100..999)}" },
+      "date" => ->(rng) { format("2026-%02d-%02d", rng.rand(1..12), rng.rand(1..28)) },
+      "time" => ->(rng) { format("%02d:%02d:00Z", rng.rand(0..23), rng.rand(0..59)) },
+      "date-time" => lambda { |rng|
+        format("2026-%02d-%02dT%02d:00:00Z", rng.rand(1..12), rng.rand(1..28), rng.rand(0..23))
+      },
+      "duration" => ->(rng) { "P#{rng.rand(1..14)}D" },
+      "uuid" => ->(rng) { SchemaSynthesizer.format_uuid(rng) },
+      "ipv4" => ->(rng) { "192.0.2.#{rng.rand(1..254)}" },
+      "ipv6" => ->(rng) { "2001:db8::#{rng.rand(1..254).to_s(16)}" },
+      "hostname" => ->(rng) { "service-#{rng.rand(1..99)}.example.com" },
+      "json-pointer" => ->(rng) { "/items/#{rng.rand(0..9)}" },
+      "byte" => ->(rng) { Base64.strict_encode64("sample-#{rng.rand(10..99)}") }
+    }.freeze
+
+    def self.format_uuid(rng)
+      bytes = Array.new(16) { rng.rand(0..255) }
+      bytes[6] = (bytes[6] & 0x0f) | 0x40
+      bytes[8] = (bytes[8] & 0x3f) | 0x80
+      hex = bytes.map { |b| format("%02x", b) }.join
+      "#{hex[0, 8]}-#{hex[8, 4]}-#{hex[12, 4]}-#{hex[16, 4]}-#{hex[20, 12]}"
+    end
 
     def initialize(seed: 42, prefer_examples: false)
       @seed = seed
@@ -36,12 +73,20 @@ module Cuecard
       end
     end
 
-    def deep_stringify_keys(value)
+    def deep_stringify_keys(value, seen = {}.compare_by_identity)
+      return nil if (value.is_a?(Hash) || value.is_a?(Array)) && seen.key?(value)
+
       case value
       when Hash
-        value.each_with_object({}) { |(k, v), out| out[k.to_s] = deep_stringify_keys(v) }
+        seen[value] = true
+        result = value.each_with_object({}) { |(k, v), out| out[k.to_s] = deep_stringify_keys(v, seen) }
+        seen.delete(value)
+        result
       when Array
-        value.map { |item| deep_stringify_keys(item) }
+        seen[value] = true
+        result = value.map { |item| deep_stringify_keys(item, seen) }
+        seen.delete(value)
+        result
       else
         value
       end
@@ -49,56 +94,91 @@ module Cuecard
 
     def generate(node, root, rng, visited_refs)
       return nil unless node.is_a?(Hash)
-      return generate_ref(node["$ref"].to_s, root, rng, visited_refs) if node.key?("$ref")
-      return node["const"] if node.key?("const")
-      return pick_enum(node["enum"], rng) if non_empty_array?(node["enum"])
+      return generate_ref(node, root, rng, visited_refs) if node.key?("$ref")
+      return deep_dup(node["const"]) if node.key?("const")
+      return deep_dup(node["enum"][rng.rand(node["enum"].size)]) if RefMerger.non_empty_array?(node["enum"])
 
       example = pick_example(node)
-      return example unless example.equal?(NO_EXAMPLE)
+      return deep_dup(example) unless example.equal?(NO_EXAMPLE)
 
-      return generate_all_of(node, root, rng, visited_refs) if non_empty_array?(node["allOf"])
+      return generate_all_of(node, root, rng, visited_refs) if RefMerger.non_empty_array?(node["allOf"])
 
-      branches = node["anyOf"] || node["oneOf"]
-      return generate(pick_branch(branches, root), root, rng, visited_refs) if non_empty_array?(branches)
+      branches = pick_combinator_branches(node)
+      return generate_branch(node, branches, root, rng, visited_refs) if branches
 
       dispatch_type(node, root, rng, visited_refs)
     end
 
-    def non_empty_array?(value)
-      value.is_a?(Array) && !value.empty?
+    def pick_combinator_branches(node)
+      return node["anyOf"] if RefMerger.non_empty_array?(node["anyOf"])
+      return node["oneOf"] if RefMerger.non_empty_array?(node["oneOf"])
+
+      nil
+    end
+
+    def deep_dup(value)
+      case value
+      when Hash then value.transform_values { |v| deep_dup(v) }
+      when Array then value.map { |item| deep_dup(item) }
+      else value
+      end
     end
 
     def pick_example(node)
       return NO_EXAMPLE unless @prefer_examples
-      return node["examples"].first if non_empty_array?(node["examples"])
+      return node["examples"].first if RefMerger.non_empty_array?(node["examples"])
       return node["default"] if node.key?("default")
 
       NO_EXAMPLE
     end
 
-    def generate_ref(ref, root, rng, visited_refs)
+    def generate_ref(node, root, rng, visited_refs)
+      ref = node["$ref"].to_s
       return nil if visited_refs.include?(ref)
 
-      resolved = resolve_ref(ref, root)
-      return nil unless resolved
+      resolved = RefMerger.resolve_ref(ref, root)
+      return nil unless resolved.is_a?(Hash)
 
-      generate(resolved, root, rng, visited_refs | Set[ref])
+      siblings = node.except("$ref")
+      target = siblings.empty? ? resolved : RefMerger.merge_schemas(resolved, siblings)
+      generate(target, root, rng, visited_refs | Set[ref])
     end
 
     def generate_all_of(node, root, rng, visited_refs)
-      merged = merge_all_of(node["allOf"], root, visited_refs)
-      rest = node.except("allOf")
-      generate(merged.merge(rest) { |_k, a, b| merge_pair(a, b) }, root, rng, visited_refs)
+      merged = RefMerger.merge_all_of(node["allOf"], root, visited_refs.dup)
+      generate(RefMerger.merge_schemas(merged, node.except("allOf")), root, rng, visited_refs)
+    end
+
+    def generate_branch(node, branches, root, rng, visited_refs)
+      chosen = RefMerger.pick_branch(branches, root, visited_refs)
+      return nil unless chosen.is_a?(Hash)
+
+      siblings = node.except("anyOf", "oneOf")
+      target, next_refs = merge_branch_target(chosen, siblings, root, visited_refs)
+      return nil unless target
+
+      generate(target, root, rng, next_refs)
+    end
+
+    def merge_branch_target(chosen, siblings, root, visited_refs)
+      return [chosen, visited_refs] if siblings.empty?
+      return [RefMerger.merge_schemas(siblings, chosen), visited_refs] unless chosen.key?("$ref")
+
+      ref = chosen["$ref"].to_s
+      resolved = RefMerger.resolve_ref(ref, root)
+      return [nil, visited_refs] unless resolved.is_a?(Hash) && !visited_refs.include?(ref)
+
+      [RefMerger.merge_schemas(siblings, RefMerger.merge_schemas(resolved, chosen.except("$ref"))),
+       visited_refs | Set[ref]]
     end
 
     def dispatch_type(node, root, rng, visited_refs)
-      type = effective_type(node)
-      case type
+      case effective_type(node)
       when "object" then generate_object(node, root, rng, visited_refs)
       when "array" then generate_array(node, root, rng, visited_refs)
       when "string" then generate_string(node, rng)
-      when "integer" then generate_integer(node, rng)
-      when "number" then generate_number(node, rng)
+      when "integer" then NumericHelpers.generate_integer(node, rng)
+      when "number" then NumericHelpers.generate_number(node, rng)
       when "boolean" then rng.rand(2).zero?
       when "null" then nil
       else "sample"
@@ -113,212 +193,148 @@ module Cuecard
       end
 
       return raw.to_s.downcase if raw.is_a?(String)
-      return "object" if node["properties"].is_a?(Hash)
-      return "array" if node["items"].is_a?(Hash) || node["prefixItems"].is_a?(Array)
+      return "object" if OBJECT_HINT_KEYS.any? { |k| node.key?(k) }
+      return "array" if ARRAY_HINT_KEYS.any? { |k| node.key?(k) } || node.key?("items")
       return "null" if node["nullable"] == true
 
       "string"
     end
 
     def generate_object(node, root, rng, visited_refs)
-      props = node["properties"]
-      return {} unless props.is_a?(Hash)
+      props = node["properties"].is_a?(Hash) ? node["properties"] : {}
+      out = {}
+      props.keys.sort.each { |key| out[key] = generate(props[key], root, rng, visited_refs) }
 
-      props.each_with_object({}) do |(key, child), out|
-        out[key] = generate(child, root, rng, visited_refs)
+      extra = node["additionalProperties"].is_a?(Hash) ? node["additionalProperties"] : { "type" => "string" }
+      Array(node["required"]).map(&:to_s).sort.each do |req_key|
+        out[req_key] = generate(extra, root, rng, visited_refs) unless out.key?(req_key)
+      end
+
+      fill_min_properties!(out, node, extra, root, rng, visited_refs)
+      out
+    end
+
+    def fill_min_properties!(out, node, extra_schema, root, rng, visited_refs)
+      return if node["additionalProperties"] == false
+      return unless node["minProperties"].is_a?(Numeric)
+
+      target = [node["minProperties"].to_i, MAX_SYNTH_ITEMS].min
+      idx = 0
+      while out.size < target
+        key = "field_#{idx}"
+        idx += 1
+        out[key] = generate(extra_schema, root, rng, visited_refs) unless out.key?(key)
       end
     end
 
     def generate_array(node, root, rng, visited_refs)
-      prefix = node["prefixItems"]
-      if prefix.is_a?(Array) && !prefix.empty?
-        return prefix.map { |item_schema| generate(item_schema, root, rng, visited_refs) }
+      min_items = clamp_non_negative_int(node["minItems"], MAX_SYNTH_ITEMS)
+      max_items = node.key?("maxItems") ? clamp_non_negative_int(node["maxItems"], MAX_SYNTH_ITEMS) : nil
+      return [] if max_items&.zero?
+
+      prefix = resolve_prefix_items(node)
+      items = prefix.map { |schema| generate(schema, root, rng, visited_refs) }
+      items = items.first(max_items) if max_items && items.size > max_items
+
+      tail_schema = node["items"]
+      unless tail_schema == false
+        resolved_tail = tail_schema.is_a?(Hash) ? tail_schema : { "type" => "string" }
+        target = array_target_count(min_items, max_items, items.size)
+        items << generate(resolved_tail, root, rng, visited_refs) while items.size < target
+        ensure_unique_items(items, resolved_tail, root, rng, visited_refs) if node["uniqueItems"]
       end
-
-      item_schema = node["items"].is_a?(Hash) ? node["items"] : { "type" => "string" }
-      min_items = [node["minItems"].to_i, 0].max
-      max_items = node.key?("maxItems") ? node["maxItems"].to_i : nil
-      count = if max_items&.zero?
-                0
-              elsif min_items.positive?
-                min_items
-              elsif max_items
-                [1, max_items].min
-              else
-                1
-              end
-
-      return [] if count.zero?
-
-      items = Array.new(count) { generate(item_schema, root, rng, visited_refs) }
-      ensure_unique_items(items, item_schema, root, rng, visited_refs) if node["uniqueItems"]
       items
+    end
+
+    def resolve_prefix_items(node)
+      return node["prefixItems"] if node["prefixItems"].is_a?(Array)
+      return node["items"] if node["items"].is_a?(Array)
+
+      []
+    end
+
+    def array_target_count(min_items, max_items, prefix_size)
+      return [min_items, max_items].compact.min if min_items.positive?
+      return prefix_size if prefix_size.positive?
+
+      max_items ? [1, max_items].min : 1
+    end
+
+    def clamp_non_negative_int(value, ceiling)
+      value.is_a?(Numeric) ? value.to_i.clamp(0, ceiling) : 0
     end
 
     def ensure_unique_items(items, item_schema, root, rng, visited_refs)
       seen = {}
       items.each_with_index do |val, idx|
         candidate = val
+        key = canonical_key(candidate)
         attempts = 0
-        while seen.key?(candidate) && attempts < 16
-          candidate = unique_variant(item_schema, root, rng, visited_refs, idx + attempts + 1)
+        while seen.key?(key) && attempts < 32
+          candidate = unique_variant(item_schema, root, rng, visited_refs, seen, idx + attempts + 1)
+          key = canonical_key(candidate)
           attempts += 1
         end
         items[idx] = candidate
-        seen[candidate] = true
+        seen[key] = true
       end
     end
 
-    def unique_variant(item_schema, root, rng, visited_refs, step)
-      type = effective_type(item_schema)
-      case type
-      when "string" then "#{generate_string(item_schema, rng)}-#{step}"
-      when "integer" then generate_integer(item_schema, rng) + step
-      when "number" then (generate_number(item_schema, rng) + step).round(2)
+    def canonical_key(value)
+      return [:num, value.to_r] if value.is_a?(Integer) || (value.is_a?(Float) && value.finite?)
+
+      [:val, value]
+    end
+
+    def unique_variant(item_schema, root, rng, visited_refs, seen, step)
+      if RefMerger.non_empty_array?(item_schema["enum"])
+        unused = item_schema["enum"].find { |val| !seen.key?(canonical_key(val)) }
+        return deep_dup(unused) unless unused.nil?
+      end
+
+      key_fn = method(:canonical_key)
+      case effective_type(item_schema)
+      when "string" then unique_string_variant(item_schema, rng, step)
+      when "integer" then NumericHelpers.unique_integer_variant(item_schema, rng, seen, key_fn)
+      when "number" then NumericHelpers.unique_number_variant(item_schema, rng, seen, key_fn)
       else generate(item_schema, root, rng, visited_refs)
       end
     end
 
+    def unique_string_variant(schema, rng, step)
+      return generate_string(schema, rng) if schema["format"]
+
+      suffix = "-#{step}"
+      max_len = schema["maxLength"].is_a?(Numeric) ? [schema["maxLength"].to_i, 0].max : nil
+      base = generate_string(schema, rng)
+      return base[0, max_len] if max_len && max_len <= suffix.length
+
+      candidate = "#{base}#{suffix}"
+      max_len && candidate.length > max_len ? "#{base[0, max_len - suffix.length]}#{suffix}" : candidate
+    end
+
     def generate_string(node, rng)
-      formatted = generate_format(node["format"], rng)
-      base = formatted || SAMPLE_WORDS[rng.rand(SAMPLE_WORDS.size)]
+      result = (generate_format(node["format"], rng) || SAMPLE_WORDS[rng.rand(SAMPLE_WORDS.size)]).dup
+      min_len = string_bound(node["minLength"])
+      max_len = string_bound(node["maxLength"])
 
-      min_len = node["minLength"].is_a?(Numeric) ? node["minLength"].to_i : nil
-      max_len = node["maxLength"].is_a?(Numeric) ? node["maxLength"].to_i : nil
-
-      result = base.dup
       if min_len && result.length < min_len
-        pad_word = "sample "
-        result << pad_word until result.length >= min_len
+        result << "sample " until result.length >= min_len
         result = result.strip
         result << ("x" * (min_len - result.length)) if result.length < min_len
       end
-      result = result[0, max_len] if max_len && max_len >= 0 && result.length > max_len
-      result
+      max_len && result.length > max_len ? result[0, max_len] : result
+    end
+
+    def string_bound(value)
+      value.is_a?(Numeric) ? clamp_non_negative_int(value, MAX_SYNTH_STRING_LENGTH) : nil
     end
 
     def generate_format(format, rng)
-      case format.to_s.downcase
-      when "email" then "user-#{rng.rand(100..999)}@example.com"
-      when "uri", "url" then "https://example.com/items/#{rng.rand(100..999)}"
-      when "date" then format("2026-%02d-%02d", rng.rand(1..12), rng.rand(1..28))
-      when "date-time" then format("2026-%02d-%02dT%02d:00:00Z", rng.rand(1..12), rng.rand(1..28), rng.rand(0..23))
-      when "uuid" then format_uuid(rng)
-      when "ipv4" then "192.0.2.#{rng.rand(1..254)}"
-      when "hostname" then "service-#{rng.rand(1..99)}.example.com"
-      end
-    end
+      key = format.to_s.downcase
+      return STATIC_FORMATS[key] if STATIC_FORMATS.key?(key)
 
-    def format_uuid(rng)
-      bytes = Array.new(16) { rng.rand(0..255) }
-      bytes[6] = (bytes[6] & 0x0f) | 0x40
-      bytes[8] = (bytes[8] & 0x3f) | 0x80
-      hex = bytes.map { |b| format("%02x", b) }.join
-      "#{hex[0, 8]}-#{hex[8, 4]}-#{hex[12, 4]}-#{hex[16, 4]}-#{hex[20, 12]}"
-    end
-
-    def generate_integer(node, rng)
-      low = integer_lower_bound(node)
-      high = integer_upper_bound(node, low)
-      val = low == high ? low : rng.rand(low..high)
-
-      if node["multipleOf"].is_a?(Numeric) && node["multipleOf"].positive?
-        step = node["multipleOf"].to_i
-        step = 1 if step.zero?
-        val = ((val.to_f / step).ceil * step)
-        val = low if val < low
-        val = ((high.to_f / step).floor * step) if val > high && high >= step
-      end
-      val
-    end
-
-    def integer_lower_bound(node)
-      if node["exclusiveMinimum"].is_a?(Numeric)
-        node["exclusiveMinimum"].floor + 1
-      elsif node["minimum"].is_a?(Numeric)
-        node["minimum"].ceil
-      else
-        0
-      end
-    end
-
-    def integer_upper_bound(node, low)
-      if node["exclusiveMaximum"].is_a?(Numeric)
-        node["exclusiveMaximum"].ceil - 1
-      elsif node["maximum"].is_a?(Numeric)
-        node["maximum"].floor
-      else
-        [low, 100].max
-      end
-    end
-
-    def generate_number(node, rng)
-      low = if node["exclusiveMinimum"].is_a?(Numeric)
-              node["exclusiveMinimum"].to_f + 0.01
-            elsif node["minimum"].is_a?(Numeric)
-              node["minimum"].to_f
-            else
-              0.0
-            end
-
-      high = if node["exclusiveMaximum"].is_a?(Numeric)
-               node["exclusiveMaximum"].to_f - 0.01
-             elsif node["maximum"].is_a?(Numeric)
-               node["maximum"].to_f
-             else
-               [low, 100.0].max
-             end
-
-      val = high <= low ? low : (low + (rng.rand * (high - low)))
-      if node["multipleOf"].is_a?(Numeric) && node["multipleOf"].positive?
-        step = node["multipleOf"].to_f
-        val = (val / step).round * step
-      end
-      val.round(2)
-    end
-
-    def pick_enum(values, rng)
-      values[rng.rand(values.size)]
-    end
-
-    def pick_branch(branches, root)
-      non_null = branches.find do |branch|
-        resolved = branch.is_a?(Hash) && branch["$ref"] ? resolve_ref(branch["$ref"], root) : branch
-        resolved.is_a?(Hash) && resolved["type"].to_s.downcase != "null"
-      end
-      non_null || branches.first
-    end
-
-    def merge_all_of(branches, root, visited_refs)
-      branches.each_with_object({}) do |branch, acc|
-        resolved = if branch.is_a?(Hash) && branch["$ref"] && !visited_refs.include?(branch["$ref"].to_s)
-                     resolve_ref(branch["$ref"].to_s, root) || {}
-                   else
-                     branch.is_a?(Hash) ? branch : {}
-                   end
-        acc.merge!(resolved) { |_key, a, b| merge_pair(a, b) }
-      end
-    end
-
-    def merge_pair(left, right)
-      if left.is_a?(Hash) && right.is_a?(Hash)
-        left.merge(right) { |_k, a, b| merge_pair(a, b) }
-      elsif left.is_a?(Array) && right.is_a?(Array)
-        (left + right).uniq
-      else
-        right
-      end
-    end
-
-    def resolve_ref(ref, root)
-      return nil unless ref.start_with?("#/")
-
-      segments = ref.delete_prefix("#/").split("/").map { |seg| seg.gsub("~1", "/").gsub("~0", "~") }
-      segments.reduce(root) do |current, seg|
-        break nil unless current.is_a?(Hash) && current.key?(seg)
-
-        current[seg]
-      end
+      DYNAMIC_FORMATS[key]&.call(rng)
     end
   end
 end

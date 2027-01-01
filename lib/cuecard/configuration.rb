@@ -4,7 +4,7 @@ module Cuecard
   class Configuration
     attr_accessor :seed, :delay, :state_dir, :log, :auto_call_tools,
                   :max_recorded_requests, :real_call_guard, :stream_chunks,
-                  :api_key
+                  :api_key, :prefer_examples
     attr_reader :providers
 
     def initialize
@@ -17,6 +17,7 @@ module Cuecard
       @real_call_guard = true
       @stream_chunks = 3
       @api_key = "cuecard-test-key"
+      @prefer_examples = false
       @providers = []
     end
 

@@ -25,10 +25,6 @@ module Cuecard
       def exhausted?
         !remaining.nil? && remaining <= 0
       end
-
-      def tool_matcher?
-        kind == :tool
-      end
     end
 
     def initialize
@@ -40,7 +36,7 @@ module Cuecard
            path: nil, after_result: false, once: false, times: nil, scoped: false, &block)
       raise ArgumentError, "Cuecard responder requires a block" unless block
 
-      remaining = once ? 1 : times
+      remaining = normalize_remaining(once: once, times: times)
       kind = tool ? :tool : :generic
       matcher = build_matcher(
         provider: provider,
@@ -79,19 +75,25 @@ module Cuecard
       raise ArgumentError, "Cuecard responder requires a block" unless block
 
       pred = predicate || ->(_req) { true }
-      remaining = once ? 1 : times
+      remaining = normalize_remaining(once: once, times: times)
       register_entry(Entry.new(matcher: pred, handler: block, remaining: remaining, scoped: scoped, kind: :generic))
     end
 
     def match(request)
-      @monitor.synchronize do
-        entry = @entries.find { |candidate| candidate.matches?(request) }
-        return nil unless entry
+      snapshot = @monitor.synchronize { @entries.dup }
+      snapshot.each do |candidate|
+        next unless candidate.matches?(request)
 
-        entry.consume!
-        @entries.delete(entry) if entry.exhausted?
-        entry
+        claimed = @monitor.synchronize do
+          next false unless @entries.include?(candidate) && !candidate.exhausted?
+
+          candidate.consume!
+          @entries.delete(candidate) if candidate.exhausted?
+          true
+        end
+        return candidate if claimed
       end
+      nil
     end
 
     def clear!
@@ -107,6 +109,16 @@ module Cuecard
     end
 
     private
+
+    def normalize_remaining(once:, times:)
+      return 1 if once
+      return nil if times.nil?
+
+      count = times.to_i
+      raise ArgumentError, "times must be a positive Integer" unless count.positive?
+
+      count
+    end
 
     def register_entry(entry)
       @monitor.synchronize { @entries.unshift(entry) }

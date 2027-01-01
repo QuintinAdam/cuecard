@@ -69,12 +69,16 @@ module Cuecard
     def schema_properties
       return [] unless @schema.is_a?(Hash)
 
-      props = @schema["properties"] || @schema[:properties]
-      props.is_a?(Hash) ? props.keys.map(&:to_s) : []
+      collect_schema_properties(@schema, @schema, Set.new).uniq
     end
 
     def tool_names
-      @tools.map { |tool| (tool[:name] || tool["name"]).to_s }
+      @tools.filter_map do |tool|
+        next unless tool.is_a?(Hash)
+
+        name = tool[:name] || tool["name"]
+        name&.to_s
+      end
     end
 
     def forced_tool?
@@ -104,17 +108,56 @@ module Cuecard
 
     private
 
+    def collect_schema_properties(node, root, visited)
+      return [] unless node.is_a?(Hash)
+
+      keys = []
+      if node.key?("$ref")
+        ref = node["$ref"].to_s
+        unless visited.include?(ref)
+          resolved = resolve_local_ref(ref, root)
+          keys.concat(collect_schema_properties(resolved, root, visited | Set[ref])) if resolved
+        end
+      end
+
+      props = node["properties"] || node[:properties]
+      keys.concat(props.keys.map(&:to_s)) if props.is_a?(Hash)
+
+      %w[allOf anyOf oneOf].each do |combinator|
+        branches = node[combinator] || node[combinator.to_sym]
+        next unless branches.is_a?(Array)
+
+        branches.each { |branch| keys.concat(collect_schema_properties(branch, root, visited)) }
+      end
+      keys
+    end
+
+    def resolve_local_ref(ref, root)
+      return nil unless ref.start_with?("#/")
+
+      ref.delete_prefix("#/").split("/", -1).reduce(root) do |current, seg|
+        key = seg.gsub("~1", "/").gsub("~0", "~")
+        break nil unless current.is_a?(Hash) && (current.key?(key) || current.key?(key.to_sym))
+
+        current.key?(key) ? current[key] : current[key.to_sym]
+      end
+    end
+
     def normalize_tool_choice(choice)
       return { mode: :auto, name: nil } unless choice.is_a?(Hash)
 
+      raw_mode = choice[:mode] || choice["mode"] || :auto
+      mode = raw_mode.is_a?(String) || raw_mode.is_a?(Symbol) ? raw_mode.to_sym : :auto
       {
-        mode: (choice[:mode] || choice["mode"] || :auto).to_sym,
+        mode: mode,
         name: choice[:name] || choice["name"]
       }
     end
 
     def extract_prompt_text(msgs)
       msgs.filter_map do |msg|
+        next unless msg.is_a?(Hash)
+
         role = (msg[:role] || msg["role"]).to_s
         next unless USER_ROLES.include?(role)
 

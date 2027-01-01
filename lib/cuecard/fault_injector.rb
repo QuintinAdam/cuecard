@@ -4,12 +4,14 @@ require "monitor"
 
 module Cuecard
   class FaultInjector
-    attr_reader :state_dir
-
     def initialize(state_dir: nil)
       @monitor = Monitor.new
       @state_dir = state_dir
       @queue = []
+    end
+
+    def state_dir
+      @monitor.synchronize { @state_dir }
     end
 
     def state_dir=(dir)
@@ -17,22 +19,28 @@ module Cuecard
     end
 
     def overload_next!(count = 1, retry_after: nil, message: nil)
+      validate_retry_after!(retry_after)
       enqueue_count(count) do
         { kind: :overload, retry_after: retry_after, message: message }
       end
     end
 
     def rate_limit_next!(count = 1, retry_after: 2, message: nil)
+      validate_retry_after!(retry_after)
       enqueue_count(count) do
         { kind: :rate_limit, retry_after: retry_after, message: message }
       end
     end
 
     def fail_next!(status = 400, message = "Cuecard injected failure", type: nil, code: nil, count: 1, retry_after: nil)
+      http_status = status.to_i
+      raise ArgumentError, "status must be between 100 and 599" unless (100..599).cover?(http_status)
+
+      validate_retry_after!(retry_after)
       enqueue_count(count) do
         {
           kind: :custom,
-          status: status.to_i,
+          status: http_status,
           message: message.to_s,
           type: type,
           code: code,
@@ -49,19 +57,21 @@ module Cuecard
     end
 
     def current_delay(default_delay)
-      dir = @monitor.synchronize { @state_dir }
-      return default_delay.to_f unless dir
+      dir = state_dir
+      return safe_delay(default_delay) unless dir
 
       delay_path = File.join(dir, "delay")
-      return default_delay.to_f unless File.file?(delay_path)
+      return safe_delay(default_delay) unless File.file?(delay_path)
 
-      raw = File.read(delay_path).strip
-      return default_delay.to_f if raw.empty?
+      raw = read_utf8(delay_path).strip
+      return safe_delay(default_delay) if raw.empty?
 
       value = Float(raw)
+      return safe_delay(default_delay) unless value.finite?
+
       value.negative? ? 0.0 : value
-    rescue ArgumentError, Errno::ENOENT
-      default_delay.to_f
+    rescue ArgumentError, Errno::ENOENT, Errno::EACCES, Errno::EISDIR
+      safe_delay(default_delay)
     end
 
     def clear!
@@ -74,6 +84,22 @@ module Cuecard
 
     private
 
+    def safe_delay(value)
+      num = Float(value)
+      num.finite? && num.positive? ? num : 0.0
+    rescue ArgumentError, TypeError
+      0.0
+    end
+
+    def validate_retry_after!(retry_after)
+      return if retry_after.nil?
+
+      num = Float(retry_after)
+      raise ArgumentError, "retry_after must be a finite non-negative number" unless num.finite? && num >= 0
+    rescue TypeError
+      raise ArgumentError, "retry_after must be a finite non-negative number"
+    end
+
     def enqueue_count(count)
       n = count.to_i
       return if n <= 0
@@ -84,7 +110,7 @@ module Cuecard
     end
 
     def read_flag_fault
-      dir = @monitor.synchronize { @state_dir }
+      dir = state_dir
       return nil unless dir && File.directory?(dir)
 
       fail_fault = read_fail_flag(dir)
@@ -103,10 +129,10 @@ module Cuecard
       path = File.join(dir, "fail")
       return nil unless File.file?(path)
 
-      content = File.read(path).strip
+      content = read_utf8(path).strip
       message = content.empty? ? "Cuecard failure flag (fail exists)" : content
       { kind: :fail, status: 400, message: message }
-    rescue Errno::ENOENT
+    rescue Errno::ENOENT, Errno::EACCES, Errno::EISDIR
       nil
     end
 
@@ -127,7 +153,7 @@ module Cuecard
       decrement_with_lock(path) do |raw|
         count_str, retry_str = raw.split(":", 2)
         count = count_str.to_s.strip.empty? ? 1 : count_str.to_i
-        retry_after = retry_str.to_s.strip.empty? ? 2 : retry_str.to_i
+        retry_after = parse_retry_after_flag(retry_str)
         if count <= 0
           [:delete, nil]
         elsif count == 1
@@ -138,20 +164,33 @@ module Cuecard
       end
     end
 
+    def parse_retry_after_flag(raw)
+      str = raw.to_s.strip
+      return 2 if str.empty?
+
+      val = Float(str)
+      return 2 unless val.finite? && val >= 0
+
+      val == val.to_i ? val.to_i : val
+    rescue ArgumentError
+      2
+    end
+
     def decrement_with_lock(path)
       @monitor.synchronize do
         return nil unless File.file?(path)
 
         result = nil
-        delete_after = false
         File.open(path, File::RDWR) do |file|
           file.flock(File::LOCK_EX)
-          return nil unless File.file?(path) && File.stat(path).ino == file.stat.ino
+          return nil unless same_file?(path, file)
 
-          raw = file.read.to_s.strip
+          raw = file.read.to_s.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).strip
           next_value, result = yield(raw)
           if next_value == :delete
-            delete_after = true
+            # Delete while holding LOCK_EX so another process cannot read the expiring count
+            # or lose a newly created replacement file.
+            File.delete(path)
           else
             file.rewind
             file.write(next_value)
@@ -159,11 +198,22 @@ module Cuecard
             file.flush
           end
         end
-        File.delete(path) if delete_after && File.exist?(path)
         result
       end
-    rescue Errno::ENOENT
+    rescue Errno::ENOENT, Errno::EACCES, Errno::EISDIR
       nil
+    end
+
+    def same_file?(path, file)
+      return false unless File.file?(path)
+
+      current = File.stat(path)
+      opened = file.stat
+      current.dev == opened.dev && current.ino == opened.ino
+    end
+
+    def read_utf8(path)
+      File.binread(path).force_encoding(Encoding::UTF_8).scrub
     end
   end
 end

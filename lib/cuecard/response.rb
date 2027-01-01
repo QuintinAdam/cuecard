@@ -5,12 +5,14 @@ require "securerandom"
 
 module Cuecard
   class Response
+    UNSET = Object.new.freeze
+
     attr_reader :text, :json, :tool_calls, :error, :status, :stop_reason,
                 :usage, :chunks, :delay, :headers
 
     def initialize(
       text: nil,
-      json: nil,
+      json: UNSET,
       tool_calls: nil,
       error: nil,
       status: 200,
@@ -21,7 +23,8 @@ module Cuecard
       headers: {}
     )
       @text = text
-      @json = json
+      @has_json = !json.equal?(UNSET)
+      @json = @has_json ? json : nil
       @tool_calls = tool_calls ? Array(tool_calls) : nil
       @error = error
       @status = status
@@ -41,12 +44,12 @@ module Cuecard
     end
 
     def json?
-      !@json.nil?
+      @has_json
     end
 
     def content_text
       return @text unless @text.nil?
-      return JSON.generate(@json) unless @json.nil?
+      return JSON.generate(@json) if @has_json
 
       ""
     end
@@ -81,7 +84,7 @@ module Cuecard
       kw_args = extra.except(*RESERVED_TOOL_OPTIONS)
       merged_args = (arguments.is_a?(Hash) ? arguments : {}).merge(kw_args)
       call = {
-        id: id || "call_cuecard_#{SecureRandom.hex(6)}",
+        id: id,
         name: name.to_s,
         arguments: stringify_keys(merged_args)
       }
@@ -91,7 +94,7 @@ module Cuecard
     def self.tool_calls(calls, text: nil, **)
       normalized = Array(calls).map do |call|
         {
-          id: call[:id] || call["id"] || "call_cuecard_#{SecureRandom.hex(6)}",
+          id: call[:id] || call["id"],
           name: (call[:name] || call["name"]).to_s,
           arguments: stringify_keys(call[:arguments] || call["arguments"] || call[:input] || call["input"] || {})
         }
@@ -110,12 +113,20 @@ module Cuecard
       new(error: err, status: status.to_i, headers: headers)
     end
 
-    def self.stringify_keys(value)
+    def self.stringify_keys(value, seen = {}.compare_by_identity)
+      return nil if (value.is_a?(Hash) || value.is_a?(Array)) && seen.key?(value)
+
       case value
       when Hash
-        value.each_with_object({}) { |(k, v), out| out[k.to_s] = stringify_keys(v) }
+        seen[value] = true
+        result = value.each_with_object({}) { |(k, v), out| out[k.to_s] = stringify_keys(v, seen) }
+        seen.delete(value)
+        result
       when Array
-        value.map { |item| stringify_keys(item) }
+        seen[value] = true
+        result = value.map { |item| stringify_keys(item, seen) }
+        seen.delete(value)
+        result
       else
         value
       end

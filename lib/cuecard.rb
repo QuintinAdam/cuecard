@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "monitor"
 require_relative "cuecard/version"
 require_relative "cuecard/errors"
 require_relative "cuecard/configuration"
@@ -29,45 +30,55 @@ module Cuecard
     autoload :Simple, "cuecard/server/simple"
   end
 
+  @state_monitor = Monitor.new
+
   class << self
     def config
-      @config ||= build_default_configuration
+      @state_monitor.synchronize { @config ||= build_default_configuration }
     end
 
     def configure
-      yield config if block_given?
-      config
+      @state_monitor.synchronize do
+        yield config if block_given?
+        config
+      end
     end
 
     def reset_config!
-      @config = build_default_configuration
+      @state_monitor.synchronize { @config = build_default_configuration }
     end
 
     def providers
-      config.providers
+      @state_monitor.synchronize { config.providers.dup }
     end
 
     def register_provider(provider)
-      config.providers.reject! { |existing| existing.name == provider.name }
-      config.providers << provider
+      @state_monitor.synchronize do
+        config.providers.reject! { |existing| existing.name == provider.name }
+        config.providers << provider
+      end
       provider
     end
 
     def register_default_providers!(target_config = config)
-      [
-        Providers::Anthropic.new,
-        Providers::OpenAI.new,
-        Providers::Gemini.new
-      ].each do |provider|
-        target_config.providers.reject! { |existing| existing.name == provider.name }
-        target_config.providers << provider
+      @state_monitor.synchronize do
+        [
+          Providers::Anthropic.new,
+          Providers::OpenAI.new,
+          Providers::Gemini.new
+        ].each do |provider|
+          target_config.providers.reject! { |existing| existing.name == provider.name }
+          target_config.providers << provider
+        end
+        target_config.providers
       end
-      target_config.providers
     end
 
     def reset_providers!
-      config.providers.clear
-      register_default_providers!(config)
+      @state_monitor.synchronize do
+        config.providers.clear
+        register_default_providers!(config)
+      end
     end
 
     def load_config(path, app: nil)
@@ -80,7 +91,7 @@ module Cuecard
     end
 
     def default_app
-      @default_app ||= App.new
+      @state_monitor.synchronize { @default_app ||= App.new }
     end
 
     def block_real_calls!
@@ -134,9 +145,24 @@ module Cuecard
     end
 
     def seed(value) = @app.config.seed = value
-    def delay(value) = @app.config.delay = value.to_f
+
+    def delay(value)
+      num = Float(value)
+      raise ArgumentError, "delay must be a finite non-negative number" unless num.finite? && num >= 0
+
+      @app.config.delay = num
+    end
+
     def auto_call_tools(value) = @app.config.auto_call_tools = value ? true : false
-    def stream_chunks(value) = @app.config.stream_chunks = value.to_i
+
+    def stream_chunks(value)
+      count = value.to_i
+      raise ArgumentError, "stream_chunks must be a positive Integer" unless count.positive?
+
+      @app.config.stream_chunks = count
+    end
+
+    def prefer_examples(value) = @app.config.prefer_examples = value ? true : false
     def register_provider(provider) = @app.register_provider(provider)
 
     def on(...) = @app.responders.on(...)
