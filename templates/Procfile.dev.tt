@@ -1,0 +1,3 @@
+web: bin/rails server -p ${PORT:-3000}
+worker: bundle exec sidekiq
+cuecard: bundle exec cuecard --port ${CUECARD_PORT:-4700} --delay ${CUECARD_DELAY:-0.0} --state-dir ${CUECARD_STATE_DIR:-tmp/cuecard}

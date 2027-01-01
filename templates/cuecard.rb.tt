@@ -1,0 +1,37 @@
+# frozen_string_literal: true
+
+# Cuecard local development responder configuration.
+# Loaded automatically from config/cuecard.rb or via `cuecard --config path`.
+
+seed 42
+delay 0.0
+# auto_call_tools true
+
+# Match a specific provider adapter:
+# on_provider :anthropic do |_req|
+#   Cuecard.text("Hello from Cuecard (Anthropic).")
+# end
+
+# Match by model name (String or Regexp):
+# on_model(/gpt-4o/) do |req|
+#   Cuecard.text("Mocked reply for #{req.model}.")
+# end
+
+# Match by prompt content:
+# on_prompt(/summarize/i) do |_req|
+#   Cuecard.text("Short deterministic summary.")
+# end
+
+# Match by JSON Schema name or property:
+# on_schema("TripPlan") do |_req|
+#   Cuecard.json(
+#     "title" => "Weekend Escape",
+#     "days" => 2,
+#     "budget_usd" => 450
+#   )
+# end
+
+# Match when a specific tool is offered:
+# on_tool("lookup_order") do |_req|
+#   Cuecard.tool_call("lookup_order", { "order_id" => "ord_1042" })
+# end
