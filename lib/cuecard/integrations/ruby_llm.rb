@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "monitor"
+
 module Cuecard
   module Integrations
     module RubyLLM
@@ -9,13 +11,13 @@ module Cuecard
         gemini: "https://generativelanguage.googleapis.com/v1beta"
       }.freeze
 
+      @config_monitor = Monitor.new
+
       class << self
         def base_urls(url: nil)
           return DEFAULT_API_BASES.dup if url.nil?
 
-          base = url.to_s.strip.sub(%r{/+\z}, "")
-          raise ArgumentError, "url must not be blank" if base.empty?
-
+          base = normalize_origin_url(url)
           {
             anthropic: base,
             openai: "#{base}/v1",
@@ -23,24 +25,26 @@ module Cuecard
           }
         end
 
-        def configure!(url: nil, max_retries: 0, api_key: "cuecard-test-key",
+        def configure!(url: nil, max_retries: 0, api_key: nil,
                        model_registry_file: nil, openai_protocol: nil)
           require "ruby_llm"
 
-          ::RubyLLM.configure do |config|
-            apply(
-              config,
-              url: url,
-              max_retries: max_retries,
-              api_key: api_key,
-              model_registry_file: model_registry_file,
-              openai_protocol: openai_protocol
-            )
+          @config_monitor.synchronize do
+            ::RubyLLM.configure do |config|
+              apply(
+                config,
+                url: url,
+                max_retries: max_retries,
+                api_key: resolve_api_key(api_key),
+                model_registry_file: model_registry_file,
+                openai_protocol: openai_protocol
+              )
+            end
+            ::RubyLLM.config
           end
-          ::RubyLLM.config
         end
 
-        def context(url: nil, max_retries: 0, api_key: "cuecard-test-key",
+        def context(url: nil, max_retries: 0, api_key: nil,
                     model_registry_file: nil, openai_protocol: nil)
           require "ruby_llm"
 
@@ -49,7 +53,7 @@ module Cuecard
               config,
               url: url,
               max_retries: max_retries,
-              api_key: api_key,
+              api_key: resolve_api_key(api_key),
               model_registry_file: model_registry_file,
               openai_protocol: openai_protocol
             )
@@ -57,6 +61,22 @@ module Cuecard
         end
 
         private
+
+        def normalize_origin_url(url)
+          base = url.to_s.strip.sub(%r{/+\z}, "")
+          raise ArgumentError, "url must not be blank" if base.empty?
+
+          # Strip a single trailing /v1 or /v1beta so callers who copy OPENAI_BASE_URL or
+          # GEMINI_API_BASE do not end up with double-prefixed /v1/v1 or /v1/v1beta URLs.
+          base.sub(%r{/(?:v1beta|v1)\z}, "")
+        end
+
+        def resolve_api_key(api_key)
+          return api_key unless api_key.nil?
+
+          configured = defined?(Cuecard.config) ? Cuecard.config.api_key.to_s.strip : ""
+          configured.empty? ? "cuecard-test-key" : configured
+        end
 
         def apply(config, url:, max_retries:, api_key:, model_registry_file:, openai_protocol:)
           key = api_key.to_s.strip

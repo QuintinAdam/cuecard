@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "base64"
+require "digest"
 require "securerandom"
 require "uri"
 
@@ -43,12 +45,14 @@ module Cuecard
           { status: 429, type: "rate_limit_error", code: "rate_limit_exceeded",
             message: fault[:message] || "Rate limit exceeded", retry_after: fault[:retry_after] || 2 }
         when :fail
-          { status: fault[:status] || 400, type: "invalid_request_error", code: "invalid_value",
+          status = fault[:status] || 400
+          { status: status, type: default_error_type(status), code: fault[:code] || default_error_code(status),
             message: fault[:message] || "Injected failure", retry_after: nil }
         else
-          { status: fault[:status] || 400, type: fault[:type] || "invalid_request_error",
-            code: fault[:code], message: fault[:message] || "Injected failure",
-            retry_after: fault[:retry_after] }
+          status = fault[:status] || 400
+          { status: status, type: fault[:type] || default_error_type(status),
+            code: fault[:code] || default_error_code(status),
+            message: fault[:message] || "Injected failure", retry_after: fault[:retry_after] }
         end
       end
 
@@ -77,9 +81,13 @@ module Cuecard
 
       def extract_headers(env)
         env.each_with_object({}) do |(key, value), out|
-          next unless key.start_with?("HTTP_")
-
-          out[key.delete_prefix("HTTP_").downcase.tr("_", "-")] = value
+          if key == "CONTENT_TYPE"
+            out["content-type"] = value
+          elsif key == "CONTENT_LENGTH"
+            out["content-length"] = value
+          elsif key.start_with?("HTTP_")
+            out[key.delete_prefix("HTTP_").downcase.tr("_", "-")] = value
+          end
         end
       end
 
@@ -93,6 +101,43 @@ module Cuecard
 
       def stringify_keys(value)
         Cuecard::Response.stringify_keys(value)
+      end
+
+      def deterministic_vector(text, dimensions:)
+        dims = dimensions.to_i.clamp(1, 4_096)
+        seed = Digest::SHA256.hexdigest(text.to_s)[0, 16].to_i(16)
+        rng = Random.new(seed)
+        raw = Array.new(dims) { (rng.rand * 2.0) - 1.0 }
+        norm = Math.sqrt(raw.sum { |v| v * v })
+        norm = 1.0 if norm.zero?
+        raw.map { |v| (v / norm).round(6) }
+      end
+
+      def default_error_type(status)
+        case status.to_i
+        when 401 then "authentication_error"
+        when 403 then "permission_error"
+        when 429 then "rate_limit_error"
+        when 500, 502, 503, 504, 529 then "server_error"
+        else "invalid_request_error"
+        end
+      end
+
+      def default_error_code(status)
+        case status.to_i
+        when 401 then "invalid_api_key"
+        when 404 then "not_found"
+        when 429 then "rate_limit_exceeded"
+        when 503 then "service_unavailable"
+        when 529 then "overloaded_error"
+        end
+      end
+
+      def estimate_tokens(value)
+        text = value.is_a?(String) ? value : JSON.generate(value)
+        [(text.length / 4.0).ceil, 1].max
+      rescue JSON::GeneratorError
+        1
       end
     end
   end

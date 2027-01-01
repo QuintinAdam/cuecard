@@ -7,6 +7,22 @@ module Cuecard
   module Providers
     class Anthropic < Base
       DEFAULT_PATH_PATTERN = %r{\A(?:/v1)?/messages\z}
+      COUNT_TOKENS_PATTERN = %r{\A(?:/v1)?/messages/count_tokens\z}
+      MODELS_PATH_PATTERN = %r{\A(?:/v1)?/models\z}
+      ERROR_TYPES = {
+        401 => "authentication_error",
+        402 => "billing_error",
+        403 => "permission_error",
+        404 => "not_found_error",
+        413 => "request_too_large",
+        429 => "rate_limit_error",
+        500 => "api_error",
+        502 => "api_error",
+        503 => "api_error",
+        504 => "timeout_error",
+        529 => "overloaded_error"
+      }.freeze
+      DEFAULT_MODELS = %w[claude-sonnet-4-6 claude-opus-4-6 claude-haiku-4-5].freeze
 
       def name
         :anthropic
@@ -17,16 +33,21 @@ module Cuecard
       end
 
       def match?(method, path)
-        method == "POST" && DEFAULT_PATH_PATTERN.match?(path.to_s)
+        target = path.to_s
+        return true if method == "POST" && (DEFAULT_PATH_PATTERN.match?(target) || COUNT_TOKENS_PATTERN.match?(target))
+
+        method == "GET" && MODELS_PATH_PATTERN.match?(target)
       end
 
       def parse_request(env, body)
+        path = env["PATH_INFO"].to_s
+        endpoint = resolve_endpoint(path)
         messages = Array(body["messages"])
         schema, schema_name, json_mode = extract_structured_output(body)
 
         Cuecard::Request.new(
           provider: name,
-          endpoint: :messages,
+          endpoint: endpoint,
           model: body["model"],
           system: extract_system(body["system"]),
           messages: messages,
@@ -36,18 +57,23 @@ module Cuecard
           json_mode: json_mode,
           tools: extract_tools(body["tools"]),
           tool_choice: normalize_tool_choice(body["tool_choice"]),
-          stream: body["stream"] == true,
+          stream: endpoint == :messages && body["stream"] == true,
           images_count: count_blocks(messages, "image"),
           documents_count: count_blocks(messages, "document"),
           has_tool_results: has_tool_results?(messages),
           raw_body: body,
           headers: extract_headers(env),
-          path: env["PATH_INFO"],
+          path: path,
           query: parse_query(env["QUERY_STRING"])
         )
       end
 
       def format_response(request, response)
+        headers = { "request-id" => generate_id("req_cuecard") }
+        headers.merge!(response.headers.transform_keys { |k| k.to_s.downcase })
+        return format_count_tokens(request, headers) if request.endpoint == :count_tokens
+        return format_models(headers) if request.endpoint == :models
+
         payload = {
           "id" => generate_id("msg_cuecard"),
           "type" => "message",
@@ -58,15 +84,14 @@ module Cuecard
           "stop_sequence" => nil,
           "usage" => self.class.build_usage(response.usage)
         }
-
-        headers = { "request-id" => generate_id("req_cuecard") }
-        headers.merge!(response.headers.transform_keys { |k| k.to_s.downcase })
         json_response(response.status, payload, headers)
       end
 
       def format_stream(request, response, delay: 0.0, chunk_count: 3)
         frames = StreamBuilder.new(request, response, chunk_count).frames
-        sse_response(frames, delay: delay, headers: { "request-id" => generate_id("req_cuecard") })
+        headers = { "request-id" => generate_id("req_cuecard") }
+        headers.merge!(response.headers.transform_keys { |k| k.to_s.downcase })
+        sse_response(frames, delay: delay, headers: headers)
       end
 
       def format_error(status:, type:, message:, code: nil, retry_after: nil, request_id: nil)
@@ -94,7 +119,7 @@ module Cuecard
             retry_after: fault[:retry_after] || 2 }
         when :fail
           status = fault[:status] || 400
-          { status: status, type: status == 500 ? "api_error" : "invalid_request_error", code: nil,
+          { status: status, type: resolve_error_type(status, nil), code: nil,
             message: fault[:message] || "Injected failure", retry_after: nil }
         else
           status = fault[:status] || 400
@@ -104,7 +129,7 @@ module Cuecard
       end
 
       def endpoint_descriptions
-        ["POST /v1/messages"]
+        ["POST /v1/messages", "POST /v1/messages/count_tokens", "GET /v1/models"]
       end
 
       def self.resolve_stop_reason(response)
@@ -144,9 +169,9 @@ module Cuecard
           stop_reason = Anthropic.resolve_stop_reason(@response)
 
           [
-            message_start_frame(usage["input_tokens"]),
+            message_start_frame(usage),
             *content_block_frames,
-            message_delta_frame(stop_reason, usage["output_tokens"]),
+            message_delta_frame(stop_reason, usage),
             Cuecard::SSE.frame({ "type" => "message_stop" }, event: "message_stop")
           ]
         end
@@ -221,7 +246,7 @@ module Cuecard
           frames
         end
 
-        def message_start_frame(input_tokens)
+        def message_start_frame(usage)
           Cuecard::SSE.frame(
             {
               "type" => "message_start",
@@ -230,8 +255,10 @@ module Cuecard
                 "model" => @request.model, "content" => [],
                 "stop_reason" => nil, "stop_sequence" => nil,
                 "usage" => {
-                  "input_tokens" => input_tokens, "output_tokens" => 0,
-                  "cache_creation_input_tokens" => 0, "cache_read_input_tokens" => 0
+                  "input_tokens" => usage["input_tokens"],
+                  "output_tokens" => 0,
+                  "cache_creation_input_tokens" => usage["cache_creation_input_tokens"],
+                  "cache_read_input_tokens" => usage["cache_read_input_tokens"]
                 }
               }
             },
@@ -239,12 +266,16 @@ module Cuecard
           )
         end
 
-        def message_delta_frame(stop_reason, output_tokens)
+        def message_delta_frame(stop_reason, usage)
           Cuecard::SSE.frame(
             {
               "type" => "message_delta",
               "delta" => { "stop_reason" => stop_reason, "stop_sequence" => nil },
-              "usage" => { "output_tokens" => output_tokens }
+              "usage" => {
+                "output_tokens" => usage["output_tokens"],
+                "cache_creation_input_tokens" => usage["cache_creation_input_tokens"],
+                "cache_read_input_tokens" => usage["cache_read_input_tokens"]
+              }
             },
             event: "message_delta"
           )
@@ -252,6 +283,26 @@ module Cuecard
       end
 
       private
+
+      def resolve_endpoint(path)
+        return :count_tokens if COUNT_TOKENS_PATTERN.match?(path)
+        return :models if MODELS_PATH_PATTERN.match?(path)
+
+        :messages
+      end
+
+      def format_count_tokens(request, headers)
+        tokens = estimate_tokens(request.raw_body.slice("system", "messages", "tools"))
+        json_response(200, { "input_tokens" => tokens }, headers)
+      end
+
+      def format_models(headers)
+        data = DEFAULT_MODELS.map do |id|
+          { "type" => "model", "id" => id, "display_name" => id, "created_at" => "2026-01-01T00:00:00Z" }
+        end
+        json_response(200, { "data" => data, "has_more" => false, "first_id" => data.first["id"],
+                             "last_id" => data.last["id"] }, headers)
+      end
 
       def extract_system(system)
         case system
@@ -302,7 +353,8 @@ module Cuecard
       end
 
       def extract_structured_output(body)
-        config_format = body.dig("output_config", "format")
+        output_config = body["output_config"]
+        config_format = output_config.is_a?(Hash) ? output_config["format"] : nil
         legacy_format = body["output_format"]
         format = config_format.is_a?(Hash) ? config_format : legacy_format
         return [nil, nil, false] unless format.is_a?(Hash)
@@ -315,7 +367,9 @@ module Cuecard
         Array(tools).filter_map do |tool|
           next unless tool.is_a?(Hash) && tool["name"]
 
-          { name: tool["name"], description: tool["description"], input_schema: tool["input_schema"] }
+          server_tool = tool["input_schema"].nil? && tool["type"].is_a?(String) && tool["type"] != "custom"
+          { name: tool["name"], description: tool["description"],
+            input_schema: tool["input_schema"], server_tool: server_tool }
         end
       end
 
@@ -345,12 +399,7 @@ module Cuecard
       def resolve_error_type(status, type)
         return type if type && !type.empty?
 
-        case status.to_i
-        when 529 then "overloaded_error"
-        when 429 then "rate_limit_error"
-        when 500 then "api_error"
-        else "invalid_request_error"
-        end
+        ERROR_TYPES.fetch(status.to_i, "invalid_request_error")
       end
     end
   end

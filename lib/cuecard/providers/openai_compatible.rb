@@ -5,6 +5,14 @@ require_relative "openai"
 module Cuecard
   module Providers
     class OpenAICompatible < OpenAI
+      PREFIX_ENDPOINTS = {
+        "/responses" => :responses,
+        "/responses/input_tokens" => :responses_input_tokens,
+        "/chat/completions" => :chat_completions,
+        "/embeddings" => :embeddings,
+        "/models" => :models
+      }.freeze
+
       attr_reader :path_prefix
 
       def initialize(name: :openai_compatible, base_urls: ["https://api.openai.com/v1"], path_prefix: "/v1")
@@ -24,7 +32,12 @@ module Cuecard
 
       def endpoint_descriptions
         prefix = path_prefix
-        ["POST #{prefix}/chat/completions", "POST #{prefix}/responses"]
+        [
+          "POST #{prefix}/chat/completions",
+          "POST #{prefix}/responses",
+          "POST #{prefix}/embeddings",
+          "GET #{prefix}/models"
+        ]
       end
 
       private
@@ -33,9 +46,9 @@ module Cuecard
         prefix = path_prefix
         return super if prefix == "/v1"
 
-        return :responses if path == "#{prefix}/responses"
-        return :chat_completions if path == "#{prefix}/chat/completions"
-
+        PREFIX_ENDPOINTS.each do |suffix, endpoint|
+          return endpoint if path == "#{prefix}#{suffix}"
+        end
         nil
       end
 
