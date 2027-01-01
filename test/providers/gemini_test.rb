@@ -159,4 +159,36 @@ class GeminiProviderTest < Minitest::Test
     bad = post_gemini("/v1beta/models/gemini-2.5-flash:generateContent", contents: [])
     assert_equal [400, "INVALID_ARGUMENT"], [bad.status, JSON.parse(bad.body).dig("error", "status")]
   end
+
+  def test_retry_delay_stop_reason_and_headers
+    @app.faults.fail_next!(529, "Overloaded")
+    ov = post_gemini("/v1beta/models/gemini-3-flash-preview:generateContent", contents: [])
+    assert_equal "UNAVAILABLE", JSON.parse(ov.body).dig("error", "status")
+
+    @app.faults.rate_limit_next!(1, retry_after: 0.00001)
+    tiny_rl = post_gemini("/v1beta/models/gemini-3-flash-preview:generateContent", contents: [])
+    assert_match(/\A\d{1,12}(\.\d{1,9})?s\z/, JSON.parse(tiny_rl.body).dig("error", "details", 0, "retryDelay"))
+
+    @app.responders.on_prompt("max", once: true) do
+      Cuecard.text("cut", stop_reason: "length", headers: { "x-gem" => "1" })
+    end
+    cut = post_gemini("/v1beta/models/models/gemini-3-flash-preview:generateContent",
+                      contents: [{ role: "user", parts: [{ text: "max" }] }])
+    assert_equal %w[1 MAX_TOKENS], [cut.headers["x-gem"], JSON.parse(cut.body).dig("candidates", 0, "finishReason")]
+  end
+
+  def test_embeddings_count_tokens_and_models
+    emb = post_gemini("/v1beta/models/text-embedding-004:embedContent",
+                      content: { parts: [{ text: "hello" }] }, outputDimensionality: 4)
+    assert_equal 4, JSON.parse(emb.body).dig("embedding", "values").size
+
+    batch = post_gemini("/v1beta/models/text-embedding-004:batchEmbedContents",
+                        requests: [{ content: { parts: [{ text: "a" }] } }, { content: { parts: [{ text: "b" }] } }])
+    assert_equal 2, JSON.parse(batch.body)["embeddings"].size
+
+    tok = post_gemini("/v1beta/models/gemini-3-flash-preview:countTokens",
+                      contents: [{ parts: [{ text: "count tokens" }] }])
+    assert_operator JSON.parse(tok.body)["totalTokens"], :>, 0
+    refute_empty JSON.parse(@mock.get("/v1beta/models").body)["models"]
+  end
 end

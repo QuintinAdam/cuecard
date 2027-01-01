@@ -86,6 +86,15 @@ RSpec.describe Cuecard::RSpec do
     expect(tool_matcher.failure_message).to include("Called tools: (none)")
   end
 
+  it "does not count offered-only tools as called tools" do
+    tools = [{ "name" => "lookup_order", "input_schema" => { "type" => "object" } }]
+    cuecard.on_prompt("plain") { Cuecard.text("no tool") }
+
+    post_echo(prompt: "plain", tools: tools)
+    expect(cuecard).not_to have_called_llm_tool("lookup_order")
+    expect(cuecard).to have_received_llm_request.once.with_tool("lookup_order")
+  end
+
   it "scopes responders per example while preserving global responders" do
     cuecard.app.responders.on_prompt(/always/, scoped: false) { Cuecard.text("global") }
     cuecard.on_prompt(/always/) { Cuecard.text("scoped") }

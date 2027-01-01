@@ -91,5 +91,53 @@ class AppTest < Minitest::Test
 
     bad_json = @mock.post("/v1/echo", input: "{not json")
     assert_equal 400, bad_json.status
+
+    non_obj = @mock.post("/v1/echo", input: "[1,2,3]")
+    assert_equal 400, non_obj.status
+
+    bad_utf8 = @mock.post("/v1/echo", input: (+"\xFF\xFE").b)
+    assert_equal 400, bad_utf8.status
+  end
+
+  def test_options_head_error_headers_and_json_nil
+    cors = @mock.options("/v1/echo")
+    assert_equal [204, "*"], [cors.status, cors.headers["access-control-allow-origin"]]
+
+    head = @mock.head("/health")
+    assert_equal [200, ""], [head.status, head.body]
+
+    @app.responders.on_prompt("hdr", once: true) do
+      Cuecard.error(429, "slow down", headers: { "x-custom" => "keep" })
+    end
+    err = post_echo(model: "echo-1", messages: [{ role: "user", content: "hdr" }])
+    assert_equal [429, "keep", "rate_limit_error"],
+                 [err.status, err.headers["x-custom"], JSON.parse(err.body).dig("error", "type")]
+
+    assert Cuecard.json(nil).json?
+    assert_equal "null", Cuecard.json(nil).content_text
+  end
+
+  def test_provider_override_and_recorder_validation
+    override = Class.new(TestEchoProvider::Adapter) do
+      def format_response(_req, _res)
+        [200, { "content-type" => "application/json" }, ['{"text":"overridden"}']]
+      end
+    end
+    @app.register_provider(override.new)
+    res = post_echo(model: "echo-1", messages: [{ role: "user", content: "hi" }])
+    assert_equal "overridden", JSON.parse(res.body)["text"]
+
+    assert_raises(ArgumentError) { Cuecard::Recorder.new(max_requests: -1) }
+    assert_equal 1, @app.recorder.where(model: :"echo-1").size
+  end
+
+  def test_provider_native_404_envelope
+    app = Cuecard::App.new(delay: 0, log: nil)
+    mock = Rack::MockRequest.new(Rack::Lint.new(app))
+    res = mock.post("/v1/responses/unknown", input: "{}")
+    assert_equal 404, res.status
+    body = JSON.parse(res.body)
+    assert_nil body["type"]
+    assert_equal "not_found", body.dig("error", "code")
   end
 end

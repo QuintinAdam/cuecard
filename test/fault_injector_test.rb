@@ -69,4 +69,45 @@ class FaultInjectorTest < Minitest::Test
     File.write(File.join(@dir, "delay"), "0.25\n")
     assert_in_delta 0.25, @injector.current_delay(1.5), 0.001
   end
+
+  def test_validation_and_malformed_flags
+    assert_raises(ArgumentError) { @injector.fail_next!(0, "bad status") }
+    assert_raises(ArgumentError) { @injector.fail_next!(999, "bad status") }
+    assert_raises(ArgumentError) { @injector.rate_limit_next!(1, retry_after: -2) }
+    assert_raises(ArgumentError) { @injector.overload_next!(1, retry_after: Float::INFINITY) }
+
+    File.write(File.join(@dir, "delay"), "1e999\n")
+    assert_in_delta 1.5, @injector.current_delay(1.5), 0.001
+
+    File.write(File.join(@dir, "rate_limit"), "1:-5\n")
+    rl = @injector.next_fault
+    assert_equal 2, rl[:retry_after]
+
+    File.binwrite(File.join(@dir, "fail"), "\xFF\xFEbad")
+    assert_equal :fail, @injector.next_fault[:kind]
+    File.delete(File.join(@dir, "fail"))
+  end
+
+  def test_multi_process_busy_flag_atomicity
+    skip "fork not supported" unless Process.respond_to?(:fork)
+
+    flag = File.join(@dir, "busy")
+    File.write(flag, "5\n")
+    reader, writer = IO.pipe
+    pids = Array.new(8) do
+      fork do
+        reader.close
+        hit = Cuecard::FaultInjector.new(state_dir: @dir).next_fault ? 1 : 0
+        writer.write(hit.to_s)
+        writer.close
+      end
+    end
+    writer.close
+    hits = reader.read.chars.sum(&:to_i)
+    pids.each { |pid| Process.wait(pid) }
+    reader.close
+
+    assert_equal 5, hits
+    refute_path_exists flag
+  end
 end

@@ -32,10 +32,10 @@ RSpec.describe "Cuecard real SDK integration" do
     cuecard.on_prompt(/hello gemini/i) { "Gemini streamed cleanly." }
 
     output = +""
-    ctx.chat(model: "gemini-2.5-flash", provider: :gemini, assume_model_exists: true)
+    ctx.chat(model: "gemini-3-flash-preview", provider: :gemini, assume_model_exists: true)
        .ask("Hello Gemini") { |chunk| output << chunk.content.to_s }
 
     expect(output).to eq("Gemini streamed cleanly.")
-    expect(cuecard).to have_received_llm_request.once.with_provider(:gemini).with_model(/gemini-2\.5/)
+    expect(cuecard).to have_received_llm_request.once.with_provider(:gemini).with_model(/gemini-3/)
   end
 end

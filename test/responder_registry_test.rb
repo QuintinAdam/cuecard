@@ -53,4 +53,17 @@ class ResponderRegistryTest < Minitest::Test
     assert_equal 1, @registry.size
     assert_equal "global", @registry.match(build_request).handler.call(build_request)
   end
+
+  def test_times_must_be_positive_and_schema_reads_refs_and_all_of
+    assert_raises(ArgumentError) { @registry.on_prompt("hi", times: 0) { "never" } }
+    assert_raises(ArgumentError) { @registry.on_request(times: -1) { "never" } }
+
+    @registry.on_schema(properties: %w[id title]) { "matched" }
+    schema = {
+      "$defs" => { "base" => { "type" => "object", "properties" => { "id" => { "type" => "integer" } } } },
+      "allOf" => [{ "$ref" => "#/$defs/base" }, { "properties" => { "title" => { "type" => "string" } } }]
+    }
+    req = build_request(schema: schema)
+    assert_equal "matched", @registry.match(req).handler.call(req)
+  end
 end

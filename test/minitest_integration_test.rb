@@ -146,6 +146,34 @@ class MinitestIntegrationTest < Minitest::Test
     assert_includes tool_err.message, "Called tools: (none)"
   end
 
+  def test_tool_assertion_requires_returned_tool_call_not_merely_offered
+    tools = [{ "name" => "lookup_order", "input_schema" => { "type" => "object" } }]
+    cuecard.on_prompt("plain") { Cuecard.text("No tool called") }
+    post_echo(prompt: "plain", tools: tools)
+
+    assert_raises(::Minitest::Assertion) { assert_llm_tool_called "lookup_order" }
+    assert_empty cuecard.called_tools
+    assert_equal 1, cuecard.where(tool: "lookup_order").size
+  end
+
+  def test_teardown_unmounts_stubs_and_restores_guard
+    parent = Class.new do
+      def setup; end
+      def teardown; end
+    end
+    host = Class.new(parent) { include Cuecard::Minitest }.new
+    Cuecard::Guard.disable!
+    before_stubs = WebMock::StubRegistry.instance.request_stubs.size
+
+    host.setup
+    assert Cuecard::Guard.enabled?
+    assert_operator WebMock::StubRegistry.instance.request_stubs.size, :>, before_stubs
+
+    host.teardown
+    refute_predicate Cuecard::Guard, :enabled?
+    assert_equal before_stubs, WebMock::StubRegistry.instance.request_stubs.size
+  end
+
   def test_harness_mounts_default_base_urls_when_providers_empty
     WebMock.reset!
     empty_app = Cuecard::App.new(providers: [], delay: 0, log: nil)

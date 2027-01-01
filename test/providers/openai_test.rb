@@ -217,4 +217,43 @@ class OpenAIProviderTest < Minitest::Test
     assert_equal [400, "invalid_request_error"], [bad.status, JSON.parse(bad.body).dig("error", "type")]
     assert_nil JSON.parse(bad.body).dig("error", "param")
   end
+
+  def test_embeddings_models_and_input_tokens
+    emb = post_json("/v1/embeddings", model: "text-embedding-3-small", input: %w[alpha beta], dimensions: 6)
+    assert_equal [2, 6], [JSON.parse(emb.body)["data"].size, JSON.parse(emb.body)["data"].first["embedding"].size]
+
+    b64 = post_json("/v1/embeddings", model: "text-embedding-3-small", input: "alpha", encoding_format: "base64")
+    assert_instance_of String, JSON.parse(b64.body).dig("data", 0, "embedding")
+    refute_empty JSON.parse(@mock.get("/v1/models").body)["data"]
+
+    tok = post_json("/v1/responses/input_tokens", model: "gpt-5.4-mini", input: "count me")
+    assert_operator JSON.parse(tok.body)["input_tokens"], :>, 0
+  end
+
+  def test_responses_stop_reason_system_and_usage
+    @app.responders.on_prompt("cut", once: true) do
+      Cuecard.text("partial", stop_reason: "length",
+                              usage: { input_tokens: 10, output_tokens: 5, cached_tokens: 4, reasoning_tokens: 2 })
+    end
+    cut = post_json("/v1/responses",
+                    model: "gpt-5.4-mini", instructions: "Base",
+                    input: [{ role: "developer", content: "Dev" }, { role: "user", content: "cut" }])
+    cut_body = JSON.parse(cut.body)
+    assert_equal %W[Base\nDev incomplete], [@app.recorder.last_request.system, cut_body["status"]]
+    assert_equal [4, 2], [cut_body.dig("usage", "input_tokens_details", "cached_tokens"),
+                          cut_body.dig("usage", "output_tokens_details", "reasoning_tokens")]
+  end
+
+  def test_responses_sse_logprobs_headers_and_function_call_done_fields
+    @app.responders.on_prompt("s1", once: true) { Cuecard.text("hi", headers: { "x-sse" => "1" }) }
+    stream = post_json("/v1/responses", model: "gpt-5.4-mini", input: "s1", stream: true)
+    assert_equal "1", stream.headers["x-sse"]
+    assert_equal [], parse_sse(stream.body).find { |f| f[:event] == "response.output_text.done" }[:data]["logprobs"]
+
+    @app.responders.on_tool("fn", once: true) { Cuecard.tool_call("fn", { a: 1 }) }
+    fc_stream = post_json("/v1/responses", model: "gpt-5.4-mini", input: "call", stream: true,
+                                           tools: [{ type: "function", name: "fn", parameters: {} }])
+    done_frame = parse_sse(fc_stream.body).find { |f| f[:event] == "response.function_call_arguments.done" }
+    refute done_frame[:data].key?("name")
+  end
 end

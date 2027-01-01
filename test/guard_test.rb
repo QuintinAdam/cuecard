@@ -2,6 +2,7 @@
 
 require_relative "test_helper"
 require "net/http"
+require "open3"
 require "uri"
 require "webmock"
 require "cuecard/guard"
@@ -135,5 +136,35 @@ class GuardTest < Minitest::Test
     )
     assert_equal "404", response.code
     assert_includes response.body, "Cuecard does not handle"
+  end
+
+  def test_trailing_dot_whitespace_ipaddr_and_env_precedence
+    Cuecard::Guard.enable!
+    assert_raises(Cuecard::RealCallBlockedError) { Cuecard::Guard.check!("api.anthropic.com.") }
+    assert_raises(Cuecard::RealCallBlockedError) { Cuecard::Guard.check!(" api.openai.com ") }
+
+    ENV["REAL_LLM"] = "1"
+    ENV["REAL_ANTHROPIC"] = "0"
+    assert_raises(Cuecard::RealCallBlockedError) { Cuecard::Guard.check!("api.anthropic.com") }
+    assert Cuecard::Guard.check!("api.openai.com")
+
+    Cuecard::Guard.with_disabled do
+      refute_predicate Cuecard::Guard, :enabled?
+      assert Cuecard::Guard.check!("api.anthropic.com")
+    end
+    assert Cuecard::Guard.enabled?
+
+    WebMock.allow_net_connect!
+    http = Net::HTTP.new("127.0.0.1", 443)
+    http.ipaddr = "api.anthropic.com"
+    assert_raises(Cuecard::RealCallBlockedError) { http.start { |h| h.get("/") } }
+  end
+
+  def test_standalone_require_works
+    lib_dir = File.expand_path("../lib", __dir__)
+    script = 'Cuecard::Guard.enable!; Cuecard::Guard.check!("api.anthropic.com")'
+    _out, err, status = Open3.capture3(RbConfig.ruby, "-I#{lib_dir}", "-rcuecard/guard", "-e", script)
+    refute_predicate status, :success?
+    assert_includes err, "RealCallBlockedError"
   end
 end

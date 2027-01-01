@@ -141,28 +141,49 @@ class SdkIntegrationTest < Minitest::Test
     ctx = Cuecard.ruby_llm_context
     cuecard.on_prompt(/openai responses stream/i, once: true) { "RubyLLM Responses OK" }
     chunks = []
-    ctx.chat(model: "gpt-4o", provider: :openai, assume_model_exists: true)
+    ctx.chat(model: "gpt-5.4-mini", provider: :openai, assume_model_exists: true)
        .ask("OpenAI responses stream") { |chunk| chunks << chunk.content.to_s }
     assert_equal "RubyLLM Responses OK", chunks.join
 
     chat_ctx = Cuecard.ruby_llm_context(openai_protocol: :chat_completions)
     cuecard.on_prompt(/openai chat stream/i, once: true) { "RubyLLM Chat OK" }
     chat_chunks = []
-    chat_ctx.chat(model: "gpt-4o", provider: :openai, assume_model_exists: true)
+    chat_ctx.chat(model: "gpt-5.4-mini", provider: :openai, assume_model_exists: true)
             .ask("OpenAI chat stream") { |chunk| chat_chunks << chunk.content.to_s }
     assert_equal "RubyLLM Chat OK", chat_chunks.join
   end
 
   def test_ruby_llm_gemini_schema_and_streaming
     ctx = Cuecard.ruby_llm_context
-    gemini_msg = ctx.chat(model: "gemini-2.5-flash", provider: :gemini, assume_model_exists: true)
+    gemini_msg = ctx.chat(model: "gemini-3-flash-preview", provider: :gemini, assume_model_exists: true)
                     .with_schema(summary_schema).ask("Gemini summary")
     assert_instance_of String, gemini_msg.parsed["summary"]
 
     cuecard.on_prompt(/gemini stream/i, once: true) { "RubyLLM Gemini OK" }
     gem_chunks = []
-    ctx.chat(model: "gemini-2.5-flash", provider: :gemini, assume_model_exists: true)
+    ctx.chat(model: "gemini-3-flash-preview", provider: :gemini, assume_model_exists: true)
        .ask("Gemini stream") { |chunk| gem_chunks << chunk.content.to_s }
     assert_equal "RubyLLM Gemini OK", gem_chunks.join
+  end
+
+  def test_sdk_embeddings_models_and_count_tokens
+    anthropic = anthropic_client
+    counted = anthropic.messages.count_tokens(
+      model: "claude-sonnet-4-6",
+      messages: [{ role: "user", content: "Count these tokens" }]
+    )
+    assert_operator counted.input_tokens, :>, 0
+
+    if defined?(OpenAI::Client)
+      openai = OpenAI::Client.new(api_key: "cuecard-test-key", max_retries: 0)
+      emb = openai.embeddings.create(model: "text-embedding-3-small", input: "hello world")
+      refute_empty emb.data.first.embedding
+      models = openai.models.list
+      refute_empty models.data
+    end
+
+    ctx = Cuecard.ruby_llm_context
+    gem_emb = ctx.embed("hello gemini", model: "text-embedding-004", provider: :gemini, assume_model_exists: true)
+    refute_empty gem_emb.vectors
   end
 end

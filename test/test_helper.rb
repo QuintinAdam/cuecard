@@ -67,7 +67,7 @@ module TestEchoProvider
       headers = {}
       headers["retry-after"] = retry_after.to_s if retry_after
       headers["request-id"] = request_id if request_id
-      body = { "error" => { "type" => type, "code" => code, "message" => message } }
+      body = { "error" => { "type" => type || default_error_type(status), "code" => code, "message" => message } }
       json_response(status, body, headers)
     end
 

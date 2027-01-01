@@ -200,4 +200,44 @@ class AnthropicProviderTest < Minitest::Test
     assert_equal 500, internal.status
     assert_equal "api_error", JSON.parse(internal.body).dig("error", "type")
   end
+
+  def test_full_error_matrix_and_custom_error_type
+    { 401 => "authentication_error", 402 => "billing_error", 403 => "permission_error",
+      404 => "not_found_error", 413 => "request_too_large", 504 => "timeout_error" }.each do |code, expected|
+      @app.faults.fail_next!(code, "err #{code}")
+      res = post_messages({ model: "claude-sonnet-4-6", messages: [] })
+      assert_equal expected, JSON.parse(res.body).dig("error", "type")
+    end
+
+    @app.responders.on_prompt("err429", once: true) { Cuecard.error(429, "slow", headers: { "x-extra" => "yes" }) }
+    custom_err = post_messages({ model: "claude-sonnet-4-6", messages: [{ role: "user", content: "err429" }] })
+    assert_equal %w[rate_limit_error yes], [JSON.parse(custom_err.body).dig("error", "type"),
+                                            custom_err.headers["x-extra"]]
+  end
+
+  def test_cache_tokens_and_tool_prefix
+    @app.responders.on_prompt("cached", once: true) do
+      Cuecard.text("hi", usage: { input_tokens: 10, output_tokens: 5,
+                                  cache_creation_input_tokens: 20, cache_read_input_tokens: 100 },
+                         headers: { "x-stream-hdr" => "ok" })
+    end
+    stream = post_messages({ model: "claude-sonnet-4-6", stream: true,
+                             messages: [{ role: "user", content: "cached" }] })
+    assert_equal "ok", stream.headers["x-stream-hdr"]
+    msg_start = parse_sse(stream.body).first[:data].dig("message", "usage")
+    assert_equal [20, 100], [msg_start["cache_creation_input_tokens"], msg_start["cache_read_input_tokens"]]
+
+    @app.responders.on_tool("lookup", once: true) { Cuecard.tool_call("lookup", id: nil, key: "v") }
+    tu = post_messages({ model: "claude-sonnet-4-6", messages: [{ role: "user", content: "t" }],
+                         tools: [{ name: "lookup", input_schema: { type: "object" } }] })
+    assert_match(/\Atoolu_cuecard_/, JSON.parse(tu.body)["content"].first["id"])
+  end
+
+  def test_count_tokens_models_and_non_hash_output_config
+    counted = post_messages({ model: "claude-sonnet-4-6", messages: [{ role: "user", content: "hello world" }] },
+                            path: "/v1/messages/count_tokens")
+    assert_operator JSON.parse(counted.body)["input_tokens"], :>, 0
+    refute_empty JSON.parse(@mock.get("/v1/models").body)["data"]
+    assert_equal 200, post_messages({ model: "claude-sonnet-4-6", output_config: "bad", messages: [] }).status
+  end
 end

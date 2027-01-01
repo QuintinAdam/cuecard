@@ -42,6 +42,12 @@ class RubyLLMConfigTest < Minitest::Test
     assert_equal "http://127.0.0.1:4700", bases[:anthropic]
     assert_equal "http://127.0.0.1:4700/v1", bases[:openai]
     assert_equal "http://127.0.0.1:4700/v1beta", bases[:gemini]
+
+    from_v1 = Cuecard::Integrations::RubyLLM.base_urls(url: "http://127.0.0.1:4700/v1")
+    assert_equal bases, from_v1
+
+    from_v1beta = Cuecard::Integrations::RubyLLM.base_urls(url: "http://127.0.0.1:4700/v1beta/")
+    assert_equal bases, from_v1beta
   end
 
   def test_base_urls_rejects_blank_url
